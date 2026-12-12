@@ -26,6 +26,8 @@ DEFAULT_HELP_ENTRIES: Tuple[Tuple[str, str], ...] = (
     ("remember <note>", "Save a persistent memory note locally"),
     ("memories", "List saved persistent memories"),
     ("forget <id|all>", "Delete one or all saved memories"),
+    ("tools", "List allowlisted safe local tools"),
+    ("run-tool <name> [arg]", "Run a safe local tool"),
     ("ai-status", "Show AI model and free-policy status"),
     ("add-user", "Register a user"),
     ("list-users", "Display registered users"),

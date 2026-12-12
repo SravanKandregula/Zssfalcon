@@ -5,7 +5,7 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 logs/
-database/*.db
+database/*.db*
 .zssfalcon_history
 build/
 dist/

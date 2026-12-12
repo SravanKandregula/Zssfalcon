@@ -1,20 +1,18 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-import difflib
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from core.commands.ai_commands import (
     ask_ai,
     chat_session,
-    delete_history,
     personalize_assistant,
     resume_chat,
     setup_assistant,
     show_ai_status,
-    show_history,
 )
 from core.commands.file_commands import ask_about_file
+from core.commands.history_commands import delete_history, show_history
 from core.commands.memory_commands import forget_memory, list_memories, remember_note
 from core.commands.system_commands import (
     clear_terminal,
@@ -22,9 +20,11 @@ from core.commands.system_commands import (
     show_hello,
     show_help,
 )
+from core.commands.tool_commands import list_tools, run_tool_command
 from core.commands.user_commands import display_users, register_user
 from core.logger import get_logger
-from core.ui import MenuCategory, print_error, print_warning, run_interactive_menu
+from core.routing.intent_router import route_input
+from core.ui import MenuCategory, MenuItem, print_error, print_warning, run_interactive_menu
 
 logger = get_logger("dispatcher")
 
@@ -42,6 +42,7 @@ class Command:
     exits: bool = False
     takes_args: bool = False
     usage: Optional[str] = None
+    category: str = "System"
 
 
 class CommandDispatcher:
@@ -63,6 +64,7 @@ class CommandDispatcher:
         exits: bool,
         takes_args: bool,
         usage: Optional[str],
+        category: str,
     ) -> None:
         key = name.strip().lower()
         if not key:
@@ -74,6 +76,7 @@ class CommandDispatcher:
             exits=exits,
             takes_args=takes_args,
             usage=usage,
+            category=category,
         )
 
     def register(
@@ -83,6 +86,7 @@ class CommandDispatcher:
         description: str = "",
         exits: bool = False,
         usage: Optional[str] = None,
+        category: str = "System",
     ) -> None:
         """Register a zero-argument command handler under a normalized name."""
 
@@ -96,6 +100,7 @@ class CommandDispatcher:
             exits=exits,
             takes_args=False,
             usage=usage,
+            category=category,
         )
 
     def register_with_args(
@@ -105,6 +110,7 @@ class CommandDispatcher:
         description: str = "",
         exits: bool = False,
         usage: Optional[str] = None,
+        category: str = "System",
     ) -> None:
         """Register a command handler that receives the trailing argument string."""
         self._add_command(
@@ -114,6 +120,7 @@ class CommandDispatcher:
             exits=exits,
             takes_args=True,
             usage=usage,
+            category=category,
         )
 
     def list_commands(self) -> List[Tuple[str, str]]:
@@ -131,60 +138,55 @@ class CommandDispatcher:
         """Look up a registered command by normalized name."""
         return self._commands.get(name.strip().lower())
 
+    def grouped_menu_categories(self) -> Sequence[MenuCategory]:
+        """Group registered commands by category preserving registration order."""
+        grouped: Dict[str, List[MenuItem]] = {}
+        for cmd in self._commands.values():
+            if cmd.exits or cmd.name == "menu":
+                continue
+            grouped.setdefault(cmd.category, []).append(
+                (cmd.name, cmd.usage or cmd.name, cmd.description)
+            )
+        return tuple((cat, items) for cat, items in grouped.items())
+
     def dispatch(self, raw_command: str) -> bool:
         """Execute a command string; return False if the CLI loop should exit."""
-        stripped = raw_command.strip()
-        if not stripped:
+        intent = route_input(
+            raw_command,
+            self._commands,
+            has_ai_fallback=self._fallback_ai is not None,
+        )
+
+        if intent.kind == "empty":
             return True
 
-        exact_key = stripped.lower()
-        command = self._commands.get(exact_key)
-        args = ""
-
-        if command is None:
-            parts = stripped.split(maxsplit=1)
-            candidate = parts[0].lower()
-            candidate_cmd = self._commands.get(candidate)
-            if candidate_cmd is not None:
-                if candidate_cmd.takes_args:
-                    command = candidate_cmd
-                    args = parts[1].strip() if len(parts) > 1 else ""
-            elif self._fallback_ai is not None and (
-                stripped.startswith("?") or len(parts) > 1 or stripped.endswith("?")
-            ):
-                prompt = stripped[1:].strip() if stripped.startswith("?") else stripped
-                if not prompt:
-                    print_warning("Prompt cannot be empty.")
-                    return True
-                logger.info("Routing natural-language query to AI fallback")
+        if intent.kind == "natural_language":
+            if not intent.prompt:
+                print_warning("Prompt cannot be empty.")
+                return True
+            logger.info("Routing natural-language query to AI fallback")
+            if self._fallback_ai is not None:
                 try:
-                    self._fallback_ai(prompt)
+                    self._fallback_ai(intent.prompt)
                 except Exception as exc:
                     print_error("An unexpected error occurred while contacting AI.")
                     logger.exception("Unhandled error in AI fallback: %s", exc)
-                return True
+            return True
 
-        if command is None:
-            first_token = stripped.split(maxsplit=1)[0].lower()
-            matches = (
-                []
-                if first_token in self._commands
-                else difflib.get_close_matches(
-                    first_token, self._commands.keys(), n=1, cutoff=0.6
-                )
-            )
-            if matches:
+        if intent.kind == "unknown":
+            if intent.suggestion:
                 print_warning(
-                    f"Unknown command. Did you mean '{matches[0]}'? Type 'help'."
+                    f"Unknown command. Did you mean '{intent.suggestion}'? Type 'help'."
                 )
             else:
                 print_warning("Unknown command. Type 'help'.")
-            logger.warning("Unknown command entered: %s", first_token)
+            logger.warning("Unknown command entered: %s", intent.command_name)
             return True
 
+        command = self._commands[intent.command_name]
         logger.info("Executing command: %s", command.name)
         try:
-            command.invoker(args)
+            command.invoker(intent.args)
         except Exception as exc:
             print_error(f"An unexpected error occurred while running '{command.name}'.")
             logger.exception("Unhandled error in command '%s': %s", command.name, exc)
@@ -198,40 +200,134 @@ def _exit_cli() -> None:
 
 
 def build_menu_categories(dispatcher: CommandDispatcher) -> Sequence[MenuCategory]:
-    """Group registered commands into pages for arrow-key menu navigation."""
-    def _entry(key: str) -> Tuple[str, str, str]:
-        cmd = dispatcher.get_command(key)
-        if cmd is None:
-            return (key, key, "")
-        return (cmd.name, cmd.usage or cmd.name, cmd.description)
-
-    return (
-        ("AI & Files", [_entry("chat"), _entry("ask"), _entry("ask-file"), _entry("ai-status")]),
-        (
-            "History & Memory",
-            [
-                _entry("history"),
-                _entry("resume"),
-                _entry("delete-history"),
-                _entry("remember"),
-                _entry("memories"),
-                _entry("forget"),
-            ],
-        ),
-        ("Users", [_entry("add-user"), _entry("list-users")]),
-        ("System", [_entry("setup"), _entry("personalize"), _entry("about"), _entry("hello"), _entry("help"), _entry("clear")]),
-    )
+    """Return grouped menu categories driven directly by registered commands."""
+    return dispatcher.grouped_menu_categories()
 
 
 def build_default_dispatcher() -> CommandDispatcher:
     """Create a CommandDispatcher populated with the standard Zssfalcon commands."""
     dispatcher = CommandDispatcher(fallback_ai=ask_ai)
-    dispatcher.register("about", show_about, "Show application information")
-    dispatcher.register("hello", show_hello, "Display a greeting")
+
+    # AI & Files
+    dispatcher.register_with_args(
+        "chat",
+        chat_session,
+        "Start personal AI chat (or continue your last chat)",
+        usage="chat [continue]",
+        category="AI & Files",
+    )
+    dispatcher.register_with_args(
+        "ask",
+        ask_ai,
+        "Ask the free AI assistant a question",
+        usage="ask <prompt>",
+        category="AI & Files",
+    )
+    dispatcher.register_with_args(
+        "ask-file",
+        ask_about_file,
+        "Ask the free AI about an explicit local text file",
+        usage="ask-file <path>",
+        category="AI & Files",
+    )
+    dispatcher.register(
+        "ai-status",
+        show_ai_status,
+        "Show AI model and free-policy status",
+        category="AI & Files",
+    )
+
+    # History & Memory
+    dispatcher.register_with_args(
+        "history",
+        show_history,
+        "List saved conversations or view one by ID",
+        usage="history [id]",
+        category="History & Memory",
+    )
+    dispatcher.register_with_args(
+        "resume",
+        resume_chat,
+        "Continue a saved conversation in AI chat",
+        usage="resume <id>",
+        category="History & Memory",
+    )
+    dispatcher.register_with_args(
+        "delete-history",
+        delete_history,
+        "Delete one or all saved conversations",
+        usage="delete-history <id|all>",
+        category="History & Memory",
+    )
+    dispatcher.register_with_args(
+        "remember",
+        remember_note,
+        "Save a persistent memory note locally",
+        usage="remember <note>",
+        category="History & Memory",
+    )
+    dispatcher.register(
+        "memories",
+        list_memories,
+        "List saved persistent memories",
+        category="History & Memory",
+    )
+    dispatcher.register_with_args(
+        "forget",
+        forget_memory,
+        "Delete one or all saved memories",
+        usage="forget <id|all>",
+        category="History & Memory",
+    )
+
+    # Users & Tools
+    dispatcher.register(
+        "tools",
+        list_tools,
+        "List allowlisted safe local tools",
+        category="Users & Tools",
+    )
+    dispatcher.register_with_args(
+        "run-tool",
+        run_tool_command,
+        "Run a safe local tool",
+        usage="run-tool <name> [arg]",
+        category="Users & Tools",
+    )
+    dispatcher.register(
+        "add-user",
+        register_user,
+        "Register a user",
+        category="Users & Tools",
+    )
+    dispatcher.register(
+        "list-users",
+        display_users,
+        "Display registered users",
+        category="Users & Tools",
+    )
+
+    # System & Setup
+    dispatcher.register(
+        "setup",
+        setup_assistant,
+        "Configure your free OpenRouter API key and model",
+        category="System",
+    )
+    dispatcher.register_with_args(
+        "personalize",
+        personalize_assistant,
+        "Customize assistant name, style, and focus",
+        usage="personalize [reset]",
+        category="System",
+    )
+    dispatcher.register("about", show_about, "Show application information", category="System")
+    dispatcher.register("hello", show_hello, "Display a greeting", category="System")
     dispatcher.register(
         "help",
         lambda: show_help(dispatcher.list_commands()),
         "Show available commands",
+        category="System",
     )
     dispatcher.register(
         "menu",
@@ -240,70 +336,8 @@ def build_default_dispatcher() -> CommandDispatcher:
             dispatcher.dispatch,
         ),
         "Browse and run commands with arrow keys",
+        category="System",
     )
-    dispatcher.register(
-        "setup",
-        setup_assistant,
-        "Configure your free OpenRouter API key and model",
-    )
-    dispatcher.register_with_args(
-        "ask",
-        ask_ai,
-        "Ask the free AI assistant a question",
-        usage="ask <prompt>",
-    )
-    dispatcher.register_with_args(
-        "ask-file",
-        ask_about_file,
-        "Ask the free AI about an explicit local text file",
-        usage="ask-file <path>",
-    )
-    dispatcher.register_with_args(
-        "chat",
-        chat_session,
-        "Start personal AI chat (or continue your last chat)",
-        usage="chat [continue]",
-    )
-    dispatcher.register_with_args(
-        "personalize",
-        personalize_assistant,
-        "Customize assistant name, style, and focus",
-        usage="personalize [reset]",
-    )
-    dispatcher.register_with_args(
-        "history",
-        show_history,
-        "List saved conversations or view one by ID",
-        usage="history [id]",
-    )
-    dispatcher.register_with_args(
-        "resume",
-        resume_chat,
-        "Continue a saved conversation in AI chat",
-        usage="resume <id>",
-    )
-    dispatcher.register_with_args(
-        "delete-history",
-        delete_history,
-        "Delete one or all saved conversations",
-        usage="delete-history <id|all>",
-    )
-    dispatcher.register_with_args(
-        "remember",
-        remember_note,
-        "Save a persistent memory note locally",
-        usage="remember <note>",
-    )
-    dispatcher.register("memories", list_memories, "List saved persistent memories")
-    dispatcher.register_with_args(
-        "forget",
-        forget_memory,
-        "Delete one or all saved memories",
-        usage="forget <id|all>",
-    )
-    dispatcher.register("ai-status", show_ai_status, "Show AI model and free-policy status")
-    dispatcher.register("add-user", register_user, "Register a user")
-    dispatcher.register("list-users", display_users, "Display registered users")
-    dispatcher.register("clear", clear_terminal, "Clear terminal")
-    dispatcher.register("exit", _exit_cli, "Exit Zssfalcon", exits=True)
+    dispatcher.register("clear", clear_terminal, "Clear terminal", category="System")
+    dispatcher.register("exit", _exit_cli, "Exit Zssfalcon", exits=True, category="System")
     return dispatcher

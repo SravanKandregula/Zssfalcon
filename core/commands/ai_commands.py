@@ -4,16 +4,18 @@ import getpass
 from typing import List, Optional, Tuple
 
 from config import settings
-from core.ai.openrouter import (
-    AIError,
-    AIResponse,
-    ChatMessage,
-    DEFAULT_SYSTEM_PROMPT,
-    OpenRouterClient,
-    is_free_model,
+from core.ai.orchestrator import AIOrchestrator
+from core.ai.types import AIError, AIResponse, ChatMessage, is_free_model
+from core.commands.history_commands import (
+    delete_history,
+    parse_positive_int,
+    show_history,
 )
 from core.commands.memory_commands import forget_memory, list_memories, remember_note
+from core.commands.tool_commands import list_tools, run_tool_command
 from core.logger import get_logger
+from core.services.conversation_service import ConversationService
+from core.services.memory_service import MemoryService
 from core.ui import (
     BRIGHT_CYAN,
     BOLD,
@@ -22,10 +24,12 @@ from core.ui import (
     GRAY,
     GREEN,
     Spinner,
+    StreamWriter,
     VIOLET,
     WHITE,
     YELLOW,
     format_ai_response,
+    is_interactive_tty,
     print_error,
     print_section,
     print_success,
@@ -33,83 +37,68 @@ from core.ui import (
     style,
 )
 from database.db import DatabaseError
-from database.history import (
-    add_message,
-    clear_all_conversations,
-    conversation_exists,
-    create_conversation,
-    delete_conversation,
-    get_conversation_messages,
-    get_conversations,
-)
-from database.memory import get_memories
 from database.preferences import get_preferences, reset_preferences, set_preference
 
 logger = get_logger("commands.ai")
 
 MAX_SESSION_MESSAGES = 20
-MAX_MEMORIES_IN_PROMPT = 10
 _CHAT_EXIT_COMMANDS = {"exit", "quit", "/exit", "back"}
 
 
-def _build_system_prompt() -> str:
-    """Build a personalized system prompt using local preferences and saved memories."""
-    sections: List[str] = [DEFAULT_SYSTEM_PROMPT]
-
-    try:
-        prefs = get_preferences()
-    except DatabaseError as exc:
-        logger.warning("Could not load personalization preferences: %s", exc)
-        prefs = {}
-
-    preferred_name = prefs.get("preferred_name", "").strip()
-    response_style = prefs.get("response_style", "").strip()
-    focus_area = prefs.get("focus_area", "").strip()
-
-    personal_lines: List[str] = []
-    if preferred_name:
-        personal_lines.append(f"- User's name: {preferred_name}")
-    if response_style:
-        personal_lines.append(f"- Preferred response style: {response_style}")
-    if focus_area:
-        personal_lines.append(f"- Primary focus: {focus_area}")
-    if personal_lines:
-        sections.append("User personalization:\n" + "\n".join(personal_lines))
-
-    if settings.MEMORY_ENABLED:
-        try:
-            memories = get_memories(limit=MAX_MEMORIES_IN_PROMPT)
-        except DatabaseError as exc:
-            logger.warning("Could not load persistent memories for prompt: %s", exc)
-            memories = []
-
-        if memories:
-            notes = "\n".join(f"- {content}" for _mem_id, content, _created in memories)
-            sections.append(
-                "User-saved persistent memory (explicitly provided by the user):\n"
-                f"{notes}"
-            )
-
-    return "\n\n".join(sections)
+def _build_system_prompt(query: str = "") -> str:
+    """Build a personalized system prompt using local preferences and relevant memories."""
+    return AIOrchestrator().build_system_prompt(query=query)
 
 
 def _send_and_display(
-    client: OpenRouterClient,
+    orchestrator: AIOrchestrator,
     messages: List[ChatMessage],
+    query: str = "",
 ) -> Optional[AIResponse]:
-    """Send messages to OpenRouter, print the reply, and append assistant turn."""
+    """Execute completion (streamed in interactive TTYs) and append assistant turn."""
+    use_stream = settings.OPENROUTER_STREAM and is_interactive_tty()
+    spinner = Spinner(f"Thinking ({orchestrator.provider.active_model})...")
+    writer = StreamWriter(orchestrator.provider.active_model)
+    spinner_active = True
+
+    def _on_chunk(delta: str, model: str) -> None:
+        nonlocal spinner_active
+        if spinner_active:
+            spinner.__exit__(None, None, None)
+            spinner_active = False
+        writer.write_chunk(delta, model)
+
+    spinner.__enter__()
     try:
-        with Spinner(f"Thinking ({client.model})..."):
-            response = client.chat(messages, system_prompt=_build_system_prompt())
+        response = orchestrator.generate_reply(
+            messages,
+            query=query,
+            stream=use_stream,
+            on_chunk=_on_chunk if use_stream else None,
+        )
+    except KeyboardInterrupt:
+        if spinner_active:
+            spinner.__exit__(None, None, None)
+        print("\n[Response interrupted.]\n")
+        return None
     except AIError as exc:
+        if spinner_active:
+            spinner.__exit__(None, None, None)
         print()
         print_error(f"AI Error: {exc}")
         print()
         return None
 
-    header = style(f"ZSSFALCON ({response.model}):", BOLD, VIOLET)
-    formatted_body = format_ai_response(response.content)
-    print(f"\n{header}\n{formatted_body}\n")
+    if spinner_active:
+        spinner.__exit__(None, None, None)
+
+    if use_stream:
+        writer.finish()
+    else:
+        header = style(f"ZSSFALCON ({response.model}):", BOLD, VIOLET)
+        formatted_body = format_ai_response(response.content)
+        print(f"\n{header}\n{formatted_body}\n")
+
     if response.truncated:
         print_warning(
             "[Limit exceeded notice: Output was truncated at the free model's "
@@ -126,14 +115,7 @@ def _persist_turn(
 ) -> Optional[int]:
     """Persist a completed user/assistant turn in SQLite, creating a conversation if needed."""
     try:
-        target_id = (
-            create_conversation(user_text)
-            if conversation_id is None
-            else conversation_id
-        )
-        add_message(target_id, "user", user_text)
-        add_message(target_id, "assistant", response.content, model=response.model)
-        return target_id
+        return ConversationService().persist_turn(conversation_id, user_text, response)
     except DatabaseError as exc:
         print_warning(f"[History warning: Could not save conversation locally ({exc}).]")
         logger.error("Failed to persist conversation turn: %s", exc)
@@ -141,7 +123,7 @@ def _persist_turn(
 
 
 def ask_ai(prompt: str = "") -> None:
-    """Send a single natural-language question to the free OpenRouter model."""
+    """Send a single natural-language question to the active AI provider."""
     cleaned_prompt = prompt.strip()
     if not cleaned_prompt:
         try:
@@ -155,9 +137,9 @@ def ask_ai(prompt: str = "") -> None:
         print_warning("Prompt cannot be empty.")
         return
 
-    client = OpenRouterClient()
+    orchestrator = AIOrchestrator()
     messages: List[ChatMessage] = [{"role": "user", "content": cleaned_prompt}]
-    response = _send_and_display(client, messages)
+    response = _send_and_display(orchestrator, messages, query=cleaned_prompt)
     if response is not None:
         _persist_turn(None, cleaned_prompt, response)
 
@@ -169,6 +151,8 @@ def _print_chat_help() -> None:
         f"  {style('/memories', BOLD, BRIGHT_CYAN)}         - List saved memories\n"
         f"  {style('/forget <id|all>', BOLD, BRIGHT_CYAN)}  - Delete a saved memory\n"
         f"  {style('/file <path>', BOLD, BRIGHT_CYAN)}      - Ask about a local text file\n"
+        f"  {style('/tools', BOLD, BRIGHT_CYAN)}            - List safe local tools\n"
+        f"  {style('/tool <name> [arg]', BOLD, BRIGHT_CYAN)} - Run a local tool\n"
         f"  {style('/history [id]', BOLD, BRIGHT_CYAN)}     - List or inspect saved chats\n"
         f"  {style('/resume <id>', BOLD, BRIGHT_CYAN)}      - Switch into a saved conversation\n"
         f"  {style('/personalize', BOLD, BRIGHT_CYAN)}      - Customize name, style, and focus\n"
@@ -180,19 +164,21 @@ def _print_chat_help() -> None:
 
 def _load_resume_context(conv_id: int) -> Optional[List[ChatMessage]]:
     """Load saved messages for a conversation ID, returning None if missing/failed."""
+    service = ConversationService()
     try:
-        if not conversation_exists(conv_id):
-            print_warning(f"Conversation #{conv_id} not found.")
-            return None
-        rows = get_conversation_messages(conv_id)
+        loaded = service.load_context(
+            conv_id,
+            max_tokens=settings.MAX_CONTEXT_TOKENS,
+            max_messages=MAX_SESSION_MESSAGES,
+        )
     except DatabaseError as exc:
         print_error(f"Error: Could not load conversation #{conv_id} ({exc}).")
         return None
 
-    return [
-        {"role": role, "content": content}
-        for _msg_id, role, content, _model, _created_at in rows
-    ][-MAX_SESSION_MESSAGES:]
+    if loaded is None:
+        print_warning(f"Conversation #{conv_id} not found.")
+        return None
+    return loaded
 
 
 def _handle_chat_slash_command(
@@ -233,13 +219,19 @@ def _handle_chat_slash_command(
     if cmd == "/status":
         show_ai_status()
         return (True, history, active_conversation_id)
+    if cmd == "/tools":
+        list_tools()
+        return (True, history, active_conversation_id)
+    if cmd == "/tool":
+        run_tool_command(arg)
+        return (True, history, active_conversation_id)
     if cmd == "/file":
         from core.commands.file_commands import ask_about_file
 
         ask_about_file(arg)
         return (True, history, active_conversation_id)
     if cmd == "/resume":
-        conv_id = _parse_positive_int(arg)
+        conv_id = parse_positive_int(arg)
         if conv_id is None:
             print_warning("Usage: /resume <conversation_id>")
             return (True, history, active_conversation_id)
@@ -254,7 +246,7 @@ def _handle_chat_slash_command(
 
 
 def _run_chat_loop(
-    client: OpenRouterClient,
+    orchestrator: AIOrchestrator,
     initial_prompt: str = "",
     conversation_id: Optional[int] = None,
     initial_history: Optional[List[ChatMessage]] = None,
@@ -296,7 +288,7 @@ def _run_chat_loop(
         if len(history) > MAX_SESSION_MESSAGES:
             history = history[-MAX_SESSION_MESSAGES:]
 
-        response = _send_and_display(client, history)
+        response = _send_and_display(orchestrator, history, query=user_text)
         if response is None:
             history.pop()
             continue
@@ -308,25 +300,31 @@ def _run_chat_loop(
         )
 
 
-def _validate_ready_client() -> Optional[OpenRouterClient]:
-    """Build and validate OpenRouterClient for interactive chat."""
-    client = OpenRouterClient()
-    if not is_free_model(client.model):
-        print_error(
-            f"\nAI Error: Model '{client.model}' is blocked by ZSSFALCON's free-only policy. "
-            "Set OPENROUTER_MODEL=openrouter/free or a ':free' model.\n"
-        )
-        return None
-    if not client.api_key:
-        print_error(
-            "\nAI Error: OPENROUTER_API_KEY is not configured. "
-            "Run 'setup' or add OPENROUTER_API_KEY to your .env file to start chat.\n"
-        )
-        return None
-    return client
+def _validate_ready_orchestrator() -> Optional[AIOrchestrator]:
+    """Build and validate AIOrchestrator for interactive chat."""
+    orchestrator = AIOrchestrator()
+    if orchestrator.provider.provider_name == "openrouter":
+        model = orchestrator.provider.active_model
+        if not is_free_model(model):
+            print_error(
+                f"\nAI Error: Model '{model}' is blocked by ZSSFALCON's free-only policy. "
+                "Set OPENROUTER_MODEL=openrouter/free or a ':free' model.\n"
+            )
+            return None
+        if not settings.OPENROUTER_API_KEY:
+            print_error(
+                "\nAI Error: OPENROUTER_API_KEY is not configured. "
+                "Run 'setup' or add OPENROUTER_API_KEY to your .env file to start chat.\n"
+            )
+            return None
+    return orchestrator
 
 
-def _print_chat_welcome(client: OpenRouterClient, resumed_id: Optional[int] = None, msg_count: int = 0) -> None:
+def _print_chat_welcome(
+    orchestrator: AIOrchestrator,
+    resumed_id: Optional[int] = None,
+    msg_count: int = 0,
+) -> None:
     """Print a personalized header when entering AI chat mode."""
     try:
         prefs = get_preferences()
@@ -338,17 +336,18 @@ def _print_chat_welcome(client: OpenRouterClient, resumed_id: Optional[int] = No
     greeting = f"Welcome back, {name}!" if name else "Personal AI Chat"
 
     try:
-        mem_count = len(get_memories()) if settings.MEMORY_ENABLED else 0
+        mem_count = len(MemoryService().list_all()) if settings.MEMORY_ENABLED else 0
     except DatabaseError:
         mem_count = 0
 
+    model = orchestrator.provider.active_model
     if resumed_id is not None:
-        title_line = f"Resuming Conversation #{resumed_id} ({msg_count} message(s) in context, free model: {client.model})."
+        title_line = f"Resuming Conversation #{resumed_id} ({msg_count} message(s) in context, free model: {model})."
     else:
-        title_line = f"{greeting} Entering AI Chat (free model: {client.model})."
+        title_line = f"{greeting} Entering AI Chat (free model: {model})."
 
     hint_text = (
-        "Type '/help' for shortcuts (/remember, /file, /personalize), "
+        "Type '/help' for shortcuts (/remember, /file, /tools, /personalize), "
         "'/clear' for new topic, 'exit' to leave."
     )
     print(
@@ -360,90 +359,34 @@ def _print_chat_welcome(client: OpenRouterClient, resumed_id: Optional[int] = No
 
 def chat_session_with_reason(initial_prompt: str = "") -> str:
     """Start continuous AI chat (supporting 'chat continue') and return exit reason."""
-    client = _validate_ready_client()
-    if client is None:
+    orchestrator = _validate_ready_orchestrator()
+    if orchestrator is None:
         return "back"
 
     cleaned = initial_prompt.strip()
     if cleaned.lower() in {"continue", "--continue", "last", "latest"}:
         try:
-            recent = get_conversations(limit=1)
+            latest_id = ConversationService().latest_conversation_id()
         except DatabaseError:
-            recent = []
-        if recent:
-            latest_id = recent[0][0]
+            latest_id = None
+        if latest_id is not None:
             loaded = _load_resume_context(latest_id)
             if loaded is not None:
-                _print_chat_welcome(client, resumed_id=latest_id, msg_count=len(loaded))
+                _print_chat_welcome(orchestrator, resumed_id=latest_id, msg_count=len(loaded))
                 return _run_chat_loop(
-                    client,
+                    orchestrator,
                     conversation_id=latest_id,
                     initial_history=loaded,
                 )
         cleaned = ""
 
-    _print_chat_welcome(client)
-    return _run_chat_loop(client, initial_prompt=cleaned)
+    _print_chat_welcome(orchestrator)
+    return _run_chat_loop(orchestrator, initial_prompt=cleaned)
 
 
 def chat_session(initial_prompt: str = "") -> None:
     """Start a new persistent multi-turn AI chat session (or 'chat continue')."""
     chat_session_with_reason(initial_prompt)
-
-
-def _parse_positive_int(raw_value: str) -> Optional[int]:
-    try:
-        parsed = int(raw_value.strip())
-    except ValueError:
-        return None
-    return parsed if parsed > 0 else None
-
-
-def show_history(raw_id: str = "") -> None:
-    """List saved local conversations or inspect a specific conversation by ID."""
-    target = raw_id.strip()
-    if not target:
-        try:
-            conversations = get_conversations()
-        except DatabaseError as exc:
-            print_error(f"Error: Could not load conversation history ({exc}).")
-            return
-
-        if not conversations:
-            print_warning("No saved conversations yet.")
-            return
-
-        print_section("Saved Conversations:", "Use 'history <id>' to read or 'resume <id>' to continue.")
-        for conv_id, title, created_at, msg_count in conversations:
-            id_col = style(f"ID: {conv_id}", BOLD, GREEN)
-            meta = style(f"Messages: {msg_count} | Created: {created_at}", DIM, GRAY)
-            print(f"{id_col} | {meta} | {style(title, WHITE)}")
-        print()
-        return
-
-    conv_id = _parse_positive_int(target)
-    if conv_id is None:
-        print_warning("Invalid conversation ID. Usage: history [conversation_id]")
-        return
-
-    try:
-        if not conversation_exists(conv_id):
-            print_warning(f"Conversation #{conv_id} not found.")
-            return
-        rows = get_conversation_messages(conv_id)
-    except DatabaseError as exc:
-        print_error(f"Error: Could not load conversation #{conv_id} ({exc}).")
-        return
-
-    if not rows:
-        print_warning(f"Conversation #{conv_id} has no messages.")
-        return
-
-    print_section(f"Conversation #{conv_id}")
-    for _msg_id, role, content, model, created_at in rows:
-        speaker_label = "YOU" if role == "user" else f"ZSSFALCON ({model or 'free'})"
-        speaker_color = YELLOW if role == "user" else BRIGHT_CYAN
-        print(f"{style(f'[{created_at}]', DIM, GRAY)} {style(speaker_label + ':', BOLD, speaker_color)}\n{content}\n")
 
 
 def resume_chat(raw_id: str = "") -> None:
@@ -459,7 +402,7 @@ def resume_chat(raw_id: str = "") -> None:
         print("Usage: resume <conversation_id>")
         return
 
-    conv_id = _parse_positive_int(target)
+    conv_id = parse_positive_int(target)
     if conv_id is None:
         print_warning("Invalid conversation ID. Usage: resume <conversation_id>")
         return
@@ -468,59 +411,16 @@ def resume_chat(raw_id: str = "") -> None:
     if loaded_history is None:
         return
 
-    client = _validate_ready_client()
-    if client is None:
+    orchestrator = _validate_ready_orchestrator()
+    if orchestrator is None:
         return
 
-    _print_chat_welcome(client, resumed_id=conv_id, msg_count=len(loaded_history))
+    _print_chat_welcome(orchestrator, resumed_id=conv_id, msg_count=len(loaded_history))
     _run_chat_loop(
-        client,
+        orchestrator,
         conversation_id=conv_id,
         initial_history=loaded_history,
     )
-
-
-def delete_history(raw_target: str = "") -> None:
-    """Delete a specific local conversation by ID or all conversations with confirmation."""
-    target = raw_target.strip()
-    if not target:
-        try:
-            target = input("Enter conversation ID to delete (or 'all'): ").strip()
-        except (EOFError, KeyboardInterrupt):
-            print("\nDeletion cancelled.")
-            return
-    if not target:
-        print("Usage: delete-history <conversation_id|all>")
-        return
-
-    if target.lower() == "all":
-        try:
-            confirm = input("Delete ALL saved conversations? (yes/no): ").strip().lower()
-        except (EOFError, KeyboardInterrupt):
-            print("\nDeletion cancelled.")
-            return
-        if confirm != "yes":
-            print("Deletion cancelled.")
-            return
-        try:
-            removed = clear_all_conversations()
-            print_success(f"Deleted {removed} conversation(s).")
-        except DatabaseError as exc:
-            print_error(f"Error: Could not clear conversation history ({exc}).")
-        return
-
-    conv_id = _parse_positive_int(target)
-    if conv_id is None:
-        print_warning("Invalid conversation ID. Usage: delete-history <conversation_id|all>")
-        return
-
-    try:
-        if delete_conversation(conv_id):
-            print_success(f"Conversation #{conv_id} deleted.")
-        else:
-            print_warning(f"Conversation #{conv_id} not found.")
-    except DatabaseError as exc:
-        print_error(f"Error: Could not delete conversation #{conv_id} ({exc}).")
 
 
 def personalize_assistant(raw_arg: str = "") -> None:
@@ -586,7 +486,10 @@ def personalize_assistant(raw_arg: str = "") -> None:
 
 def setup_assistant() -> None:
     """Interactively configure the free OpenRouter API key and model in .env."""
-    print_section("ZSSFALCON Setup", "Get a free API key at https://openrouter.ai/ (no paid models will ever be used).")
+    print_section(
+        "ZSSFALCON Setup",
+        "Get a free API key at https://openrouter.ai/ (no paid models will ever be used).",
+    )
     print(
         f"Config file : {settings.ENV_FILE}\n"
         f"Database    : {settings.DB_PATH}\n"
@@ -632,21 +535,33 @@ def setup_assistant() -> None:
 
 
 def show_ai_status() -> None:
-    """Display active AI model, free-policy status, and key configuration state."""
-    model = settings.OPENROUTER_MODEL
-    policy_status = (
-        style("Allowed (free-only policy verified)", GREEN)
-        if is_free_model(model)
-        else style("Blocked (non-free model; switch to openrouter/free or ':free')", YELLOW)
+    """Display active AI provider, model, free-policy status, and key configuration state."""
+    provider_name = settings.AI_PROVIDER
+    model = (
+        settings.OLLAMA_MODEL
+        if provider_name == "ollama"
+        else settings.OPENROUTER_MODEL
     )
-    key_status = (
-        style("Configured", GREEN)
-        if settings.OPENROUTER_API_KEY
-        else style("Not set (run 'setup')", YELLOW)
-    )
+    if provider_name == "ollama":
+        policy_status = style("Local inference (Ollama)", GREEN)
+        key_status = style("Not required (local)", GREEN)
+        provider_label = "Ollama (Local)"
+    else:
+        policy_status = (
+            style("Allowed (free-only policy verified)", GREEN)
+            if is_free_model(model)
+            else style("Blocked (non-free model; switch to openrouter/free or ':free')", YELLOW)
+        )
+        key_status = (
+            style("Configured", GREEN)
+            if settings.OPENROUTER_API_KEY
+            else style("Not set (run 'setup')", YELLOW)
+        )
+        provider_label = "OpenRouter"
+
     if settings.MEMORY_ENABLED:
         try:
-            mem_count = len(get_memories())
+            mem_count = len(MemoryService().list_all())
             memory_status = style(f"Enabled ({mem_count} saved)", GREEN)
         except DatabaseError:
             memory_status = style("Enabled (unavailable)", YELLOW)
@@ -662,13 +577,14 @@ def show_ai_status() -> None:
 
     print_section("AI Assistant Status")
     print(
-        f"Provider    : OpenRouter\n"
+        f"Provider    : {provider_label}\n"
         f"Model       : {style(model, BOLD, BRIGHT_CYAN)}\n"
         f"Free Policy : {policy_status}\n"
         f"API Key     : {key_status}\n"
+        f"Streaming   : {'Enabled' if settings.OPENROUTER_STREAM else 'Disabled'}\n"
         f"User        : {user_label} ({style_label})\n"
         f"Memory      : {memory_status}\n"
         f"Config File : {settings.ENV_FILE}\n"
-        f"Max Input   : {settings.OPENROUTER_MAX_INPUT_CHARS} chars\n"
+        f"Max Input   : {settings.OPENROUTER_MAX_INPUT_CHARS} chars (~{settings.MAX_CONTEXT_TOKENS} tokens)\n"
         f"Timeout     : {settings.OPENROUTER_TIMEOUT}s\n"
     )

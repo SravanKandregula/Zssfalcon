@@ -112,12 +112,18 @@ chmod 600 .env
 | `APP_NAME` | `Zssfalcon` | Application name displayed in `about` and `hello` |
 | `APP_VERSION` | `1.0.0` | Application version displayed in `about` |
 | `APP_AUTHOR` | `Developer` | Author displayed in `about` |
+| `AI_PROVIDER` | `openrouter` | `openrouter` (primary free-only) or `ollama` (optional local) |
 | `OPENROUTER_API_KEY` | *(empty)* | Free OpenRouter API key (stored locally, never logged) |
 | `OPENROUTER_MODEL` | `openrouter/free` | Must be `openrouter/free` or end with `:free` |
+| `OPENROUTER_STREAM` | `true` | Stream AI tokens live in interactive terminals |
 | `OPENROUTER_TIMEOUT` | `30` | HTTP request timeout in seconds |
 | `OPENROUTER_MAX_INPUT_CHARS` | `16000` | Local prompt/context character limit before raising a limit-exceeded error |
-| `MEMORY_ENABLED` | `true` | Enable/disable including user-saved memories in AI prompts |
+| `MAX_CONTEXT_TOKENS` | `4000` | Token budget for conversation context trimming |
+| `OLLAMA_BASE_URL` | `http://localhost:11434` | Local Ollama endpoint when `AI_PROVIDER=ollama` |
+| `OLLAMA_MODEL` | `llama3.2` | Local Ollama model name when `AI_PROVIDER=ollama` |
+| `MEMORY_ENABLED` | `true` | Enable/disable relevance-scored memories in AI prompts |
 | `DEFAULT_CHAT_MODE` | `false` | Set `true` to open `zssfalcon` directly into continuous personal chat |
+| `TOOLS_ENABLED` | `true` | Enable allowlisted safe local tools (`tools`, `run-tool`) |
 | `ZSSFALCON_HOME` | *(repo root or `~/.zssfalcon`)* | Override base directory for `.env`, `database/`, and `logs/` |
 | `LOG_LEVEL` | `INFO` | Logging verbosity (`DEBUG`, `INFO`, `WARNING`, `ERROR`) |
 | `LOG_DIR` | `<home>/logs` | Directory where `zssfalcon.log` is written |
@@ -146,7 +152,9 @@ Never commit `.env` to version control.
 | `remember <note>` | Explicitly save a persistent memory note locally |
 | `memories` | List all saved persistent memories |
 | `forget <id\|all>` | Delete one saved memory or clear all memories (with confirmation) |
-| `ai-status` | Show configured model, free-policy check, memory state, config path, and masked key status |
+| `tools` | List allowlisted safe local tools and permissions |
+| `run-tool <name> [arg]` | Execute a safe local tool (`now`, `calc`, `ls`, `read-file`) |
+| `ai-status` | Show configured provider, model, free-policy, streaming, memory, and config path |
 | `add-user` | Prompt for a user name and save it to SQLite |
 | `list-users` | Display all registered users ordered by ID |
 | `clear` | Clear the terminal screen |
@@ -170,18 +178,36 @@ zssfalcon/
 │   └── settings.py               # Portable home/env resolution, OpenRouter, & memory settings
 ├── core/
 │   ├── __init__.py
-│   ├── dispatcher.py             # Type-safe argument-aware command registry & router
+│   ├── dispatcher.py             # Single-source command registry & IntentRouter bridge
 │   ├── logger.py                 # File logging setup (logs/zssfalcon.log)
-│   ├── ui.py                     # Falcon logo, ANSI colors, spinner, readline, & arrow menu
+│   ├── ui.py                     # Falcon logo, ANSI colors, spinner, StreamWriter, readline, & arrow menu
+│   ├── routing/
+│   │   ├── __init__.py
+│   │   └── intent_router.py      # Command vs natural-language vs typo intent classification
 │   ├── ai/
 │   │   ├── __init__.py
-│   │   └── openrouter.py         # Zero-dependency OpenRouter free-only AI client
+│   │   ├── types.py              # ChatMessage, AIResponse, StreamChunk, AIError hierarchy
+│   │   ├── provider.py           # AIProvider Protocol
+│   │   ├── openrouter.py         # OpenRouter free-only client (sync, SSE streaming, retries)
+│   │   ├── ollama_provider.py    # Optional local Ollama provider (localhost:11434)
+│   │   └── orchestrator.py       # Unified AI orchestration, prompt building, & file synthesis
+│   ├── services/
+│   │   ├── __init__.py
+│   │   ├── conversation_service.py  # Token-aware context windowing & SQLite history
+│   │   ├── file_service.py       # Symlink-safe path checks, dir blocks, & text chunking
+│   │   └── memory_service.py     # Relevance-scored & scope-isolated memory retrieval
+│   ├── tools/
+│   │   ├── __init__.py
+│   │   ├── registry.py           # Allowlisted ToolRegistry with confirmation gates
+│   │   └── builtin_tools.py      # Safe read-only tools (now, calc, ls, read-file)
 │   └── commands/
 │       ├── __init__.py
-│       ├── ai_commands.py        # setup, ask, chat, history, resume, delete-history, ai-status
-│       ├── file_commands.py      # ask-file (explicit local text file Q&A)
+│       ├── ai_commands.py        # setup, personalize, ask, chat, ai-status
+│       ├── file_commands.py      # ask-file (uses FileService + AIOrchestrator)
+│       ├── history_commands.py   # history, resume, delete-history
 │       ├── memory_commands.py    # remember, memories, forget
-│       ├── system_commands.py    # about, hello, help, clear
+│       ├── system_commands.py    # about, hello, help, menu, clear
+│       ├── tool_commands.py      # tools, run-tool
 │       └── user_commands.py      # add-user, list-users
 ├── database/
 │   ├── __init__.py
@@ -195,6 +221,7 @@ zssfalcon/
 └── tests/
     ├── __init__.py
     ├── test_ai.py
+    ├── test_architecture.py
     ├── test_commands.py
     ├── test_database.py
     ├── test_dispatcher.py
@@ -202,7 +229,9 @@ zssfalcon/
     ├── test_history.py
     ├── test_integration.py
     ├── test_memory.py
+    ├── test_migrations.py
     ├── test_personalize.py
+    ├── test_services.py
     ├── test_settings.py
     └── test_ui.py
 ```

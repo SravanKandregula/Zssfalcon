@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
 import os
 from pathlib import Path
 from typing import Optional
@@ -21,6 +22,25 @@ def _resolve_app_home() -> Path:
     return Path.home() / ".zssfalcon"
 
 
+def _parse_positive_int(raw: str, default: int) -> int:
+    try:
+        parsed = int(raw.strip())
+        return parsed if parsed > 0 else default
+    except ValueError:
+        return default
+
+
+def _parse_bool(raw: str, default: bool) -> bool:
+    cleaned = raw.strip().lower()
+    if not cleaned:
+        return default
+    if cleaned in {"1", "true", "yes", "on"}:
+        return True
+    if cleaned in {"0", "false", "no", "off"}:
+        return False
+    return default
+
+
 BASE_DIR = _resolve_app_home()
 _cwd_env = Path.cwd() / ".env"
 _home_env = BASE_DIR / ".env"
@@ -30,6 +50,7 @@ ENV_FILE = _home_env if _home_env.exists() or not _cwd_env.exists() else _cwd_en
 ENV_LOADED = load_dotenv(dotenv_path=ENV_FILE)
 
 VALID_LOG_LEVELS = {"DEBUG", "INFO", "WARNING", "ERROR"}
+VALID_AI_PROVIDERS = {"openrouter", "ollama"}
 
 # Application settings
 APP_NAME = os.getenv("APP_NAME", "Zssfalcon").strip() or "Zssfalcon"
@@ -44,6 +65,10 @@ LOG_DIR = Path(os.getenv("LOG_DIR", str(BASE_DIR / "logs")))
 LOG_FILE = LOG_DIR / "zssfalcon.log"
 DB_PATH = Path(os.getenv("DB_PATH", str(BASE_DIR / "database" / "zssfalcon.db")))
 
+# AI provider selection ('openrouter' primary; 'ollama' optional local)
+_raw_provider = os.getenv("AI_PROVIDER", "openrouter").strip().lower()
+AI_PROVIDER = _raw_provider if _raw_provider in VALID_AI_PROVIDERS else "openrouter"
+
 # OpenRouter free-tier AI settings
 OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY", "").strip()
 DEFAULT_OPENROUTER_MODEL = "openrouter/free"
@@ -55,24 +80,84 @@ OPENROUTER_BASE_URL = (
     os.getenv("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1/chat/completions").strip()
     or "https://openrouter.ai/api/v1/chat/completions"
 )
+OPENROUTER_TIMEOUT = _parse_positive_int(os.getenv("OPENROUTER_TIMEOUT", "30"), 30)
+OPENROUTER_MAX_INPUT_CHARS = _parse_positive_int(
+    os.getenv("OPENROUTER_MAX_INPUT_CHARS", "16000"),
+    16000,
+)
+OPENROUTER_STREAM = _parse_bool(os.getenv("OPENROUTER_STREAM", "true"), True)
 
-try:
-    _parsed_timeout = int(os.getenv("OPENROUTER_TIMEOUT", "30").strip())
-    OPENROUTER_TIMEOUT = _parsed_timeout if _parsed_timeout > 0 else 30
-except ValueError:
-    OPENROUTER_TIMEOUT = 30
+# Optional local Ollama inference settings
+OLLAMA_BASE_URL = (
+    os.getenv("OLLAMA_BASE_URL", "http://localhost:11434").strip().rstrip("/")
+    or "http://localhost:11434"
+)
+OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "llama3.2").strip() or "llama3.2"
+OLLAMA_TIMEOUT = _parse_positive_int(os.getenv("OLLAMA_TIMEOUT", "60"), 60)
 
-try:
-    _parsed_max_chars = int(os.getenv("OPENROUTER_MAX_INPUT_CHARS", "16000").strip())
-    OPENROUTER_MAX_INPUT_CHARS = _parsed_max_chars if _parsed_max_chars > 0 else 16000
-except ValueError:
-    OPENROUTER_MAX_INPUT_CHARS = 16000
+# Conversation, memory, and tools settings
+MAX_CONTEXT_TOKENS = _parse_positive_int(os.getenv("MAX_CONTEXT_TOKENS", "4000"), 4000)
+MEMORY_ENABLED = _parse_bool(os.getenv("MEMORY_ENABLED", "true"), True)
+DEFAULT_CHAT_MODE = _parse_bool(os.getenv("DEFAULT_CHAT_MODE", "false"), False)
+TOOLS_ENABLED = _parse_bool(os.getenv("TOOLS_ENABLED", "true"), True)
 
-_raw_memory_enabled = os.getenv("MEMORY_ENABLED", "true").strip().lower()
-MEMORY_ENABLED = _raw_memory_enabled not in {"0", "false", "no", "off"}
 
-_raw_default_chat = os.getenv("DEFAULT_CHAT_MODE", "false").strip().lower()
-DEFAULT_CHAT_MODE = _raw_default_chat in {"1", "true", "yes", "on"}
+@dataclass(frozen=True)
+class AppConfig:
+    """Typed snapshot of runtime configuration values."""
+
+    app_name: str
+    app_version: str
+    app_author: str
+    base_dir: Path
+    env_file: Path
+    db_path: Path
+    log_dir: Path
+    log_file: Path
+    log_level: str
+    ai_provider: str
+    openrouter_api_key: str
+    openrouter_model: str
+    openrouter_base_url: str
+    openrouter_timeout: int
+    openrouter_max_input_chars: int
+    openrouter_stream: bool
+    ollama_base_url: str
+    ollama_model: str
+    ollama_timeout: int
+    max_context_tokens: int
+    memory_enabled: bool
+    default_chat_mode: bool
+    tools_enabled: bool
+
+
+def get_config() -> AppConfig:
+    """Return a fresh AppConfig snapshot reflecting current module settings."""
+    return AppConfig(
+        app_name=APP_NAME,
+        app_version=APP_VERSION,
+        app_author=APP_AUTHOR,
+        base_dir=BASE_DIR,
+        env_file=ENV_FILE,
+        db_path=DB_PATH,
+        log_dir=LOG_DIR,
+        log_file=LOG_FILE,
+        log_level=LOG_LEVEL,
+        ai_provider=AI_PROVIDER,
+        openrouter_api_key=OPENROUTER_API_KEY,
+        openrouter_model=OPENROUTER_MODEL,
+        openrouter_base_url=OPENROUTER_BASE_URL,
+        openrouter_timeout=OPENROUTER_TIMEOUT,
+        openrouter_max_input_chars=OPENROUTER_MAX_INPUT_CHARS,
+        openrouter_stream=OPENROUTER_STREAM,
+        ollama_base_url=OLLAMA_BASE_URL,
+        ollama_model=OLLAMA_MODEL,
+        ollama_timeout=OLLAMA_TIMEOUT,
+        max_context_tokens=MAX_CONTEXT_TOKENS,
+        memory_enabled=MEMORY_ENABLED,
+        default_chat_mode=DEFAULT_CHAT_MODE,
+        tools_enabled=TOOLS_ENABLED,
+    )
 
 
 def save_ai_settings(

@@ -63,6 +63,7 @@ _COMMAND_GROUPS: Sequence[Tuple[str, Tuple[str, ...]]] = (
     ("Free AI & Files", ("chat [continue]", "ask <prompt>", "ask-file <path>")),
     ("Conversation History", ("history [id]", "resume <id>", "delete-history <id|all>")),
     ("Persistent Memory", ("remember <note>", "memories", "forget <id|all>")),
+    ("Tools", ("tools", "run-tool <name> [arg]")),
     ("Users & Info", ("add-user", "list-users", "about", "hello")),
 )
 
@@ -126,7 +127,7 @@ def render_banner(
     bottom = style(f"{bl}{horiz * (width - 2)}{br}", VIOLET)
     divider = style(f"├{'─' * (width - 2)}┤" if _supports_unicode_box() else f"+{'-' * (width - 2)}+", GRAY)
 
-    lines: List[str] = ["", top]
+    lines: List[str] = ["", top, _box_line("", inner)]
     for idx, raw_line in enumerate(FALCON_LOGO.splitlines()):
         # Split wings/emblem from right-side text for crisp two-tone styling
         parts = raw_line.split("    ", 1)
@@ -162,6 +163,7 @@ def render_banner(
     )
     lines.append(_box_line(status_line, inner))
     lines.append(_box_line(hints_line, inner))
+    lines.append(_box_line("", inner))
     lines.append(bottom)
     return "\n".join(lines) + "\n"
 
@@ -308,6 +310,30 @@ class Spinner:
             sys.stdout.flush()
 
 
+class StreamWriter:
+    """Cleanly displays streamed AI response chunks after clearing any spinner."""
+
+    def __init__(self, header_label: str) -> None:
+        self.header_label = header_label
+        self._started = False
+
+    def write_chunk(self, delta: str, model: Optional[str] = None) -> None:
+        """Write an incremental token chunk, printing the styled header on first chunk."""
+        if not self._started:
+            label = model or self.header_label
+            header = style(f"ZSSFALCON ({label}):", BOLD, VIOLET)
+            sys.stdout.write(f"\n{header}\n")
+            self._started = True
+        sys.stdout.write(delta)
+        sys.stdout.flush()
+
+    def finish(self) -> None:
+        """Finish streamed output with clean spacing."""
+        if self._started:
+            sys.stdout.write("\n\n")
+            sys.stdout.flush()
+
+
 def configure_readline(
     commands: Sequence[str],
     history_file: Optional[Path] = None,
@@ -426,6 +452,7 @@ def _render_menu_frame(
             tabs.append(style(f" {cat_title} ", DIM, WHITE))
     lines.append(_box_line(" ".join(tabs), inner))
     lines.append(divider)
+    lines.append(_box_line("", inner))
 
     _title, items = categories[cat_idx]
     cmd_col_width = max((len(usage) for _key, usage, _desc in items), default=14)
@@ -444,6 +471,7 @@ def _render_menu_frame(
             row = f"  {style(num, DIM, GRAY)} {style(padded, BRIGHT_CYAN)}  {style(short_desc, DIM, WHITE)}"
         lines.append(_box_line(row, inner))
 
+    lines.append(_box_line("", inner))
     lines.append(divider)
     lines.append(
         _box_line(

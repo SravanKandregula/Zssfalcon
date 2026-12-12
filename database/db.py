@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+import shutil
 import sqlite3
 from pathlib import Path
 from typing import Iterator, List, Optional, Tuple
@@ -10,6 +11,7 @@ from core.logger import get_logger
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 DB_PATH = DEFAULT_DB_PATH
+SCHEMA_VERSION = 2
 
 UserRecord = Tuple[int, str, str]
 
@@ -48,63 +50,127 @@ def managed_connection(db_path: Optional[Path] = None) -> Iterator[sqlite3.Conne
         connection.close()
 
 
-def initialize_database(db_path: Optional[Path] = None) -> None:
-    """Ensure required SQLite tables exist without altering existing data."""
+def _column_exists(connection: sqlite3.Connection, table: str, column: str) -> bool:
+    rows = connection.execute(f"PRAGMA table_info({table})").fetchall()
+    return any(row[1] == column for row in rows)
+
+
+def _get_schema_version(connection: sqlite3.Connection) -> int:
+    row = connection.execute("PRAGMA user_version").fetchone()
+    return int(row[0]) if row else 0
+
+
+def _ensure_baseline_tables(connection: sqlite3.Connection) -> None:
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS users (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+        """
+    )
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS conversations (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            title TEXT NOT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+        """
+    )
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS messages (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            conversation_id INTEGER NOT NULL,
+            role TEXT NOT NULL,
+            content TEXT NOT NULL,
+            model TEXT,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (conversation_id)
+                REFERENCES conversations(id)
+                ON DELETE CASCADE
+        )
+        """
+    )
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS memories (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            content TEXT NOT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+        """
+    )
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS preferences (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+        """
+    )
+
+
+def _migrate_v1_to_v2(connection: sqlite3.Connection) -> None:
+    """Apply non-destructive additive columns for memory scope, tokens, and provider."""
+    if not _column_exists(connection, "memories", "scope"):
+        connection.execute(
+            "ALTER TABLE memories ADD COLUMN scope TEXT NOT NULL DEFAULT 'global'"
+        )
+    if not _column_exists(connection, "memories", "last_used_at"):
+        connection.execute("ALTER TABLE memories ADD COLUMN last_used_at TIMESTAMP")
+    if not _column_exists(connection, "messages", "token_estimate"):
+        connection.execute(
+            "ALTER TABLE messages ADD COLUMN token_estimate INTEGER DEFAULT 0"
+        )
+    if not _column_exists(connection, "conversations", "provider"):
+        connection.execute(
+            "ALTER TABLE conversations ADD COLUMN provider TEXT DEFAULT 'openrouter'"
+        )
+
+
+def _backup_before_migration(target: Path) -> None:
+    if not target.exists() or target.stat().st_size == 0:
+        return
+    backup_path = target.with_suffix(".db.bak")
+    try:
+        shutil.copy2(target, backup_path)
+        logger.info("Created pre-migration backup (%s)", backup_path.name)
+    except OSError as exc:
+        logger.warning("Could not create pre-migration backup: %s", exc)
+
+
+def get_schema_version(db_path: Optional[Path] = None) -> int:
+    """Return the current SQLite PRAGMA user_version."""
     target = _resolve_db_path(db_path)
     try:
         with managed_connection(target) as connection:
-            connection.execute(
-                """
-                CREATE TABLE IF NOT EXISTS users (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    name TEXT NOT NULL,
-                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-                )
-                """
-            )
-            connection.execute(
-                """
-                CREATE TABLE IF NOT EXISTS conversations (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    title TEXT NOT NULL,
-                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-                )
-                """
-            )
-            connection.execute(
-                """
-                CREATE TABLE IF NOT EXISTS messages (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    conversation_id INTEGER NOT NULL,
-                    role TEXT NOT NULL,
-                    content TEXT NOT NULL,
-                    model TEXT,
-                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                    FOREIGN KEY (conversation_id)
-                        REFERENCES conversations(id)
-                        ON DELETE CASCADE
-                )
-                """
-            )
-            connection.execute(
-                """
-                CREATE TABLE IF NOT EXISTS memories (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    content TEXT NOT NULL,
-                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-                )
-                """
-            )
-            connection.execute(
-                """
-                CREATE TABLE IF NOT EXISTS preferences (
-                    key TEXT PRIMARY KEY,
-                    value TEXT NOT NULL,
-                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-                )
-                """
-            )
-        logger.info("Database initialized successfully (%s)", target.name)
+            return _get_schema_version(connection)
+    except sqlite3.Error as exc:
+        raise DatabaseError(f"Failed to read schema version: {exc}") from exc
+
+
+def initialize_database(db_path: Optional[Path] = None) -> None:
+    """Ensure required SQLite tables and additive migrations are applied safely."""
+    target = _resolve_db_path(db_path)
+    existed_non_empty = target.exists() and target.stat().st_size > 0
+    try:
+        with managed_connection(target) as connection:
+            current_version = _get_schema_version(connection)
+            if existed_non_empty and current_version < SCHEMA_VERSION:
+                _backup_before_migration(target)
+
+            _ensure_baseline_tables(connection)
+            if current_version < 1:
+                connection.execute("PRAGMA user_version = 1")
+                current_version = 1
+            if current_version < 2:
+                _migrate_v1_to_v2(connection)
+                connection.execute("PRAGMA user_version = 2")
+        logger.info("Database initialized successfully (%s, v%d)", target.name, SCHEMA_VERSION)
     except sqlite3.Error as exc:
         logger.error("Failed to initialize database schema: %s", exc)
         raise DatabaseError(f"Database initialization failed: {exc}") from exc

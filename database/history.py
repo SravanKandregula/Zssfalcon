@@ -25,15 +25,20 @@ def _build_title(raw_title: str) -> str:
     return single_line[: MAX_TITLE_LENGTH - 3].rstrip() + "..."
 
 
-def create_conversation(title: str, db_path: Optional[Path] = None) -> int:
+def create_conversation(
+    title: str,
+    db_path: Optional[Path] = None,
+    provider: str = "openrouter",
+) -> int:
     """Create a local conversation record and return its new ID."""
     cleaned_title = _build_title(title)
+    cleaned_provider = provider.strip().lower() or "openrouter"
     target = db_path if db_path is not None else db.DB_PATH
     try:
         with db.managed_connection(target) as connection:
             cursor = connection.execute(
-                "INSERT INTO conversations (title) VALUES (?)",
-                (cleaned_title,),
+                "INSERT INTO conversations (title, provider) VALUES (?, ?)",
+                (cleaned_title, cleaned_provider),
             )
             conversation_id = int(cursor.lastrowid)
         logger.info("Created conversation (id=%s)", conversation_id)
@@ -49,21 +54,27 @@ def add_message(
     content: str,
     model: Optional[str] = None,
     db_path: Optional[Path] = None,
+    token_estimate: Optional[int] = None,
 ) -> int:
     """Persist a single user or assistant message in a local conversation."""
     cleaned_content = content.strip()
     if not cleaned_content:
         raise ValueError("Message content cannot be empty.")
 
+    tokens = (
+        max(1, (len(cleaned_content) + 3) // 4)
+        if token_estimate is None
+        else max(0, int(token_estimate))
+    )
     target = db_path if db_path is not None else db.DB_PATH
     try:
         with db.managed_connection(target) as connection:
             cursor = connection.execute(
                 """
-                INSERT INTO messages (conversation_id, role, content, model)
-                VALUES (?, ?, ?, ?)
+                INSERT INTO messages (conversation_id, role, content, model, token_estimate)
+                VALUES (?, ?, ?, ?, ?)
                 """,
-                (conversation_id, role, cleaned_content, model),
+                (conversation_id, role, cleaned_content, model, tokens),
             )
             message_id = int(cursor.lastrowid)
         logger.debug("Saved %s message (conversation_id=%s)", role, conversation_id)

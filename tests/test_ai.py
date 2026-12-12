@@ -147,6 +147,14 @@ class TestOpenRouterClientAndAICommands(unittest.TestCase):
         self.assertIn("2 + 2 equals 4.", output)
         self.assertNotIn(secret, output)
 
+        empty_buf = io.StringIO()
+        with patch.object(settings, "OPENROUTER_API_KEY", ""):
+            with patch.object(settings, "OPENROUTER_MODEL", "openai/gpt-4o"):
+                with redirect_stdout(empty_buf):
+                    show_ai_status()
+        self.assertIn("Not set (run 'setup')", empty_buf.getvalue())
+        self.assertIn("Blocked (non-free model", empty_buf.getvalue())
+
     def test_chat_session_multi_turn_and_clear(self) -> None:
         secret = "sk-or-chat-secret"
         responses = [
