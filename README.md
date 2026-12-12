@@ -81,12 +81,10 @@ When installed as a package outside the source repo, Zssfalcon automatically sto
    zssfalcon > ai-status
    ```
 5. **Start using your assistant:**
-   - Ask directly at the prompt: `How do Python decorators work?` (or `ask <question>` / `? <question>`)
-   - Ask about a local file: `ask-file notes.txt`
-   - Browse commands with arrows: `menu` (`←`/`→` sections, `↑`/`↓` items, `1-9` quick run, `Enter` run)
-   - Start a multi-turn chat: `chat` (`/clear` for a fresh thread, `exit` or `back` to return)
-   - Browse or continue past chats: `history`, `history 1`, `resume 1`, `delete-history 1`
-   - Save/manage persistent memory: `remember I prefer concise Python examples`, `memories`, `forget 1`
+   - **Continuous Personal Chat Mode:** Run `chat` (or `chat continue` to pick up your last thread, or launch directly with `zssfalcon --chat`). Inside chat, use `/remember`, `/memories`, `/forget`, `/file <path>`, `/history`, `/resume <id>`, `/personalize`, `/status`, `/clear`, `/help`, or `exit`.
+   - **Personalize your assistant:** Run `personalize` to set your preferred name, response style (e.g., `concise`, `teacher`, `developer`), and focus area.
+   - **Ask directly at `zssfalcon > `:** Type any question naturally (`How do Python decorators work?`), `ask <question>`, or `ask-file <path>`.
+   - **Browse commands with arrows:** `menu` (`←`/`→` sections, `↑`/`↓` items, `1-9` quick run, `Enter` run).
 
 ---
 
@@ -119,6 +117,7 @@ chmod 600 .env
 | `OPENROUTER_TIMEOUT` | `30` | HTTP request timeout in seconds |
 | `OPENROUTER_MAX_INPUT_CHARS` | `16000` | Local prompt/context character limit before raising a limit-exceeded error |
 | `MEMORY_ENABLED` | `true` | Enable/disable including user-saved memories in AI prompts |
+| `DEFAULT_CHAT_MODE` | `false` | Set `true` to open `zssfalcon` directly into continuous personal chat |
 | `ZSSFALCON_HOME` | *(repo root or `~/.zssfalcon`)* | Override base directory for `.env`, `database/`, and `logs/` |
 | `LOG_LEVEL` | `INFO` | Logging verbosity (`DEBUG`, `INFO`, `WARNING`, `ERROR`) |
 | `LOG_DIR` | `<home>/logs` | Directory where `zssfalcon.log` is written |
@@ -137,9 +136,10 @@ Never commit `.env` to version control.
 | `help` | List all available commands grouped by category |
 | `menu` | Browse and run commands interactively with arrow keys (`←`/`→`/`↑`/`↓` + `Enter`) |
 | `setup` | Interactively configure your free OpenRouter API key and model |
+| `personalize [reset]` | Customize your preferred name, response style, and focus area locally |
 | `ask <prompt>` | Ask the free AI assistant a single question (saved locally) |
 | `ask-file <path>` | Explicitly read a local UTF-8 text file and ask the AI about it |
-| `chat` | Start a persistent multi-turn AI chat session (`/clear`, `/help`, `exit`/`back`) |
+| `chat [continue]` | Start continuous personal AI chat (with `/remember`, `/file`, `/personalize`, etc.) |
 | `history [id]` | List saved local conversations or inspect a conversation transcript |
 | `resume <id>` | Reload a saved conversation and continue it in AI chat mode |
 | `delete-history <id\|all>` | Delete one saved conversation or clear all history (with confirmation) |
@@ -188,6 +188,7 @@ zssfalcon/
 │   ├── db.py                     # SQLite connection management, schema, & user CRUD
 │   ├── history.py                # Local SQLite conversation & message persistence
 │   ├── memory.py                 # Local SQLite user-controlled persistent memory
+│   ├── preferences.py            # Local SQLite personalization (name, style, focus)
 │   └── zssfalcon.db              # Local SQLite database (auto-initialized)
 ├── logs/
 │   └── zssfalcon.log             # Application log file (created at runtime)
@@ -201,6 +202,7 @@ zssfalcon/
     ├── test_history.py
     ├── test_integration.py
     ├── test_memory.py
+    ├── test_personalize.py
     ├── test_settings.py
     └── test_ui.py
 ```

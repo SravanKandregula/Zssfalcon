@@ -95,6 +95,15 @@ def initialize_database(db_path: Optional[Path] = None) -> None:
                 )
                 """
             )
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS preferences (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL,
+                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+                """
+            )
         logger.info("Database initialized successfully (%s)", target.name)
     except sqlite3.Error as exc:
         logger.error("Failed to initialize database schema: %s", exc)

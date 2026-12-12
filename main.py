@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import sys
+from typing import Optional, Sequence
 
 from config import settings
+from core.commands.ai_commands import chat_session_with_reason
 from core.dispatcher import build_default_dispatcher
 from core.logger import get_logger
 from core.ui import (
@@ -31,8 +33,9 @@ def show_banner() -> None:
     )
 
 
-def main() -> int:
+def main(argv: Optional[Sequence[str]] = None) -> int:
     """Run the Zssfalcon interactive CLI application."""
+    args = list(sys.argv[1:] if argv is None else argv)
     logger.info("Starting Zssfalcon CLI")
 
     if not settings.ENV_LOADED:
@@ -53,6 +56,16 @@ def main() -> int:
         settings.BASE_DIR / ".zssfalcon_history",
     )
     show_banner()
+
+    start_in_chat = "--chat" in args or (
+        settings.DEFAULT_CHAT_MODE and "--cli" not in args
+    )
+    if start_in_chat:
+        reason = chat_session_with_reason("continue")
+        if reason == "exit":
+            save_readline_history(history_file)
+            logger.info("Zssfalcon CLI shutdown complete")
+            return 0
 
     try:
         while True:

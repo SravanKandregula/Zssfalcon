@@ -8,6 +8,7 @@ from core.commands.ai_commands import (
     ask_ai,
     chat_session,
     delete_history,
+    personalize_assistant,
     resume_chat,
     setup_assistant,
     show_ai_status,
@@ -205,7 +206,7 @@ def build_menu_categories(dispatcher: CommandDispatcher) -> Sequence[MenuCategor
         return (cmd.name, cmd.usage or cmd.name, cmd.description)
 
     return (
-        ("AI & Files", [_entry("ask"), _entry("ask-file"), _entry("chat"), _entry("ai-status")]),
+        ("AI & Files", [_entry("chat"), _entry("ask"), _entry("ask-file"), _entry("ai-status")]),
         (
             "History & Memory",
             [
@@ -218,7 +219,7 @@ def build_menu_categories(dispatcher: CommandDispatcher) -> Sequence[MenuCategor
             ],
         ),
         ("Users", [_entry("add-user"), _entry("list-users")]),
-        ("System", [_entry("setup"), _entry("about"), _entry("hello"), _entry("help"), _entry("clear")]),
+        ("System", [_entry("setup"), _entry("personalize"), _entry("about"), _entry("hello"), _entry("help"), _entry("clear")]),
     )
 
 
@@ -260,7 +261,14 @@ def build_default_dispatcher() -> CommandDispatcher:
     dispatcher.register_with_args(
         "chat",
         chat_session,
-        "Start an interactive AI chat session",
+        "Start personal AI chat (or continue your last chat)",
+        usage="chat [continue]",
+    )
+    dispatcher.register_with_args(
+        "personalize",
+        personalize_assistant,
+        "Customize assistant name, style, and focus",
+        usage="personalize [reset]",
     )
     dispatcher.register_with_args(
         "history",

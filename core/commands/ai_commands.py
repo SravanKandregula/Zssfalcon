@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import getpass
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 from config import settings
 from core.ai.openrouter import (
@@ -12,6 +12,7 @@ from core.ai.openrouter import (
     OpenRouterClient,
     is_free_model,
 )
+from core.commands.memory_commands import forget_memory, list_memories, remember_note
 from core.logger import get_logger
 from core.ui import (
     BRIGHT_CYAN,
@@ -42,6 +43,7 @@ from database.history import (
     get_conversations,
 )
 from database.memory import get_memories
+from database.preferences import get_preferences, reset_preferences, set_preference
 
 logger = get_logger("commands.ai")
 
@@ -51,25 +53,44 @@ _CHAT_EXIT_COMMANDS = {"exit", "quit", "/exit", "back"}
 
 
 def _build_system_prompt() -> str:
-    """Build the system prompt, optionally appending user-saved local memories."""
-    if not settings.MEMORY_ENABLED:
-        return DEFAULT_SYSTEM_PROMPT
+    """Build a personalized system prompt using local preferences and saved memories."""
+    sections: List[str] = [DEFAULT_SYSTEM_PROMPT]
 
     try:
-        memories = get_memories(limit=MAX_MEMORIES_IN_PROMPT)
+        prefs = get_preferences()
     except DatabaseError as exc:
-        logger.warning("Could not load persistent memories for prompt: %s", exc)
-        return DEFAULT_SYSTEM_PROMPT
+        logger.warning("Could not load personalization preferences: %s", exc)
+        prefs = {}
 
-    if not memories:
-        return DEFAULT_SYSTEM_PROMPT
+    preferred_name = prefs.get("preferred_name", "").strip()
+    response_style = prefs.get("response_style", "").strip()
+    focus_area = prefs.get("focus_area", "").strip()
 
-    notes = "\n".join(f"- {content}" for _mem_id, content, _created in memories)
-    return (
-        f"{DEFAULT_SYSTEM_PROMPT}\n\n"
-        "User-saved persistent memory (explicitly provided by the user):\n"
-        f"{notes}"
-    )
+    personal_lines: List[str] = []
+    if preferred_name:
+        personal_lines.append(f"- User's name: {preferred_name}")
+    if response_style:
+        personal_lines.append(f"- Preferred response style: {response_style}")
+    if focus_area:
+        personal_lines.append(f"- Primary focus: {focus_area}")
+    if personal_lines:
+        sections.append("User personalization:\n" + "\n".join(personal_lines))
+
+    if settings.MEMORY_ENABLED:
+        try:
+            memories = get_memories(limit=MAX_MEMORIES_IN_PROMPT)
+        except DatabaseError as exc:
+            logger.warning("Could not load persistent memories for prompt: %s", exc)
+            memories = []
+
+        if memories:
+            notes = "\n".join(f"- {content}" for _mem_id, content, _created in memories)
+            sections.append(
+                "User-saved persistent memory (explicitly provided by the user):\n"
+                f"{notes}"
+            )
+
+    return "\n\n".join(sections)
 
 
 def _send_and_display(
@@ -114,7 +135,7 @@ def _persist_turn(
         add_message(target_id, "assistant", response.content, model=response.model)
         return target_id
     except DatabaseError as exc:
-        print(f"[History warning: Could not save conversation locally ({exc}).]")
+        print_warning(f"[History warning: Could not save conversation locally ({exc}).]")
         logger.error("Failed to persist conversation turn: %s", exc)
         return conversation_id
 
@@ -131,7 +152,7 @@ def ask_ai(prompt: str = "") -> None:
             return
 
     if not cleaned_prompt:
-        print("Prompt cannot be empty.")
+        print_warning("Prompt cannot be empty.")
         return
 
     client = OpenRouterClient()
@@ -141,13 +162,104 @@ def ask_ai(prompt: str = "") -> None:
         _persist_turn(None, cleaned_prompt, response)
 
 
+def _print_chat_help() -> None:
+    print(
+        f"\n{style('Personal AI Chat Shortcuts:', BOLD, VIOLET)}\n"
+        f"  {style('/remember <note>', BOLD, BRIGHT_CYAN)}  - Save a personal memory\n"
+        f"  {style('/memories', BOLD, BRIGHT_CYAN)}         - List saved memories\n"
+        f"  {style('/forget <id|all>', BOLD, BRIGHT_CYAN)}  - Delete a saved memory\n"
+        f"  {style('/file <path>', BOLD, BRIGHT_CYAN)}      - Ask about a local text file\n"
+        f"  {style('/history [id]', BOLD, BRIGHT_CYAN)}     - List or inspect saved chats\n"
+        f"  {style('/resume <id>', BOLD, BRIGHT_CYAN)}      - Switch into a saved conversation\n"
+        f"  {style('/personalize', BOLD, BRIGHT_CYAN)}      - Customize name, style, and focus\n"
+        f"  {style('/status', BOLD, BRIGHT_CYAN)}           - Show AI model & personalization status\n"
+        f"  {style('/clear', BOLD, BRIGHT_CYAN)} / {style('/new', BOLD, BRIGHT_CYAN)}    - Start a fresh chat thread\n"
+        f"  {style('exit', BOLD, BRIGHT_CYAN)} / {style('back', BOLD, BRIGHT_CYAN)}       - Leave chat mode\n"
+    )
+
+
+def _load_resume_context(conv_id: int) -> Optional[List[ChatMessage]]:
+    """Load saved messages for a conversation ID, returning None if missing/failed."""
+    try:
+        if not conversation_exists(conv_id):
+            print_warning(f"Conversation #{conv_id} not found.")
+            return None
+        rows = get_conversation_messages(conv_id)
+    except DatabaseError as exc:
+        print_error(f"Error: Could not load conversation #{conv_id} ({exc}).")
+        return None
+
+    return [
+        {"role": role, "content": content}
+        for _msg_id, role, content, _model, _created_at in rows
+    ][-MAX_SESSION_MESSAGES:]
+
+
+def _handle_chat_slash_command(
+    raw_text: str,
+    history: List[ChatMessage],
+    active_conversation_id: Optional[int],
+) -> Tuple[bool, List[ChatMessage], Optional[int]]:
+    """Handle in-chat slash commands; return (handled, history, active_conv_id)."""
+    if not raw_text.startswith("/"):
+        return (False, history, active_conversation_id)
+
+    parts = raw_text.split(maxsplit=1)
+    cmd = parts[0].lower()
+    arg = parts[1].strip() if len(parts) > 1 else ""
+
+    if cmd in ("/clear", "/new"):
+        history.clear()
+        print("Chat context cleared (next message starts a new saved conversation).\n")
+        return (True, history, None)
+    if cmd == "/help":
+        _print_chat_help()
+        return (True, history, active_conversation_id)
+    if cmd == "/remember":
+        remember_note(arg)
+        return (True, history, active_conversation_id)
+    if cmd == "/memories":
+        list_memories()
+        return (True, history, active_conversation_id)
+    if cmd == "/forget":
+        forget_memory(arg)
+        return (True, history, active_conversation_id)
+    if cmd == "/history":
+        show_history(arg)
+        return (True, history, active_conversation_id)
+    if cmd == "/personalize":
+        personalize_assistant(arg)
+        return (True, history, active_conversation_id)
+    if cmd == "/status":
+        show_ai_status()
+        return (True, history, active_conversation_id)
+    if cmd == "/file":
+        from core.commands.file_commands import ask_about_file
+
+        ask_about_file(arg)
+        return (True, history, active_conversation_id)
+    if cmd == "/resume":
+        conv_id = _parse_positive_int(arg)
+        if conv_id is None:
+            print_warning("Usage: /resume <conversation_id>")
+            return (True, history, active_conversation_id)
+        loaded = _load_resume_context(conv_id)
+        if loaded is None:
+            return (True, history, active_conversation_id)
+        print_success(f"Switched to Conversation #{conv_id} ({len(loaded)} message(s) loaded).")
+        return (True, loaded, conv_id)
+
+    print_warning(f"Unknown chat command '{cmd}'. Type '/help' for chat shortcuts.")
+    return (True, history, active_conversation_id)
+
+
 def _run_chat_loop(
     client: OpenRouterClient,
     initial_prompt: str = "",
     conversation_id: Optional[int] = None,
     initial_history: Optional[List[ChatMessage]] = None,
-) -> None:
-    """Execute the interactive multi-turn AI chat loop with local persistence."""
+) -> str:
+    """Execute the interactive multi-turn AI chat loop; return exit reason."""
     history: List[ChatMessage] = list(initial_history or [])
     active_conversation_id = conversation_id
 
@@ -162,7 +274,7 @@ def _run_chat_loop(
             except (EOFError, KeyboardInterrupt):
                 print("\nLeaving AI chat.")
                 logger.info("Exited AI chat via input interrupt")
-                break
+                return "exit"
 
         if not user_text:
             continue
@@ -170,17 +282,14 @@ def _run_chat_loop(
         lowered = user_text.lower()
         if lowered in _CHAT_EXIT_COMMANDS:
             print("Leaving AI chat.")
-            break
-        if lowered == "/clear":
-            history.clear()
-            active_conversation_id = None
-            print("Chat context cleared (next message starts a new saved conversation).\n")
-            continue
-        if lowered == "/help":
-            print(
-                "Chat commands: /clear (new conversation), /help (show help), "
-                "exit/back (leave chat)\n"
-            )
+            return "back" if lowered == "back" else "exit"
+
+        handled, history, active_conversation_id = _handle_chat_slash_command(
+            user_text,
+            history,
+            active_conversation_id,
+        )
+        if handled:
             continue
 
         history.append({"role": "user", "content": user_text})
@@ -203,31 +312,83 @@ def _validate_ready_client() -> Optional[OpenRouterClient]:
     """Build and validate OpenRouterClient for interactive chat."""
     client = OpenRouterClient()
     if not is_free_model(client.model):
-        print(
+        print_error(
             f"\nAI Error: Model '{client.model}' is blocked by ZSSFALCON's free-only policy. "
             "Set OPENROUTER_MODEL=openrouter/free or a ':free' model.\n"
         )
         return None
     if not client.api_key:
-        print(
+        print_error(
             "\nAI Error: OPENROUTER_API_KEY is not configured. "
-            "Add it to your .env file or environment variables to start chat.\n"
+            "Run 'setup' or add OPENROUTER_API_KEY to your .env file to start chat.\n"
         )
         return None
     return client
 
 
-def chat_session(initial_prompt: str = "") -> None:
-    """Start a new persistent multi-turn AI chat session."""
+def _print_chat_welcome(client: OpenRouterClient, resumed_id: Optional[int] = None, msg_count: int = 0) -> None:
+    """Print a personalized header when entering AI chat mode."""
+    try:
+        prefs = get_preferences()
+    except DatabaseError:
+        prefs = {}
+
+    name = prefs.get("preferred_name", "").strip()
+    resp_style = prefs.get("response_style", "concise and friendly")
+    greeting = f"Welcome back, {name}!" if name else "Personal AI Chat"
+
+    try:
+        mem_count = len(get_memories()) if settings.MEMORY_ENABLED else 0
+    except DatabaseError:
+        mem_count = 0
+
+    if resumed_id is not None:
+        title_line = f"Resuming Conversation #{resumed_id} ({msg_count} message(s) in context, free model: {client.model})."
+    else:
+        title_line = f"{greeting} Entering AI Chat (free model: {client.model})."
+
+    hint_text = (
+        "Type '/help' for shortcuts (/remember, /file, /personalize), "
+        "'/clear' for new topic, 'exit' to leave."
+    )
+    print(
+        f"\n{style(title_line, BOLD, VIOLET)}\n"
+        f"{style(f'Style: {resp_style}  •  Memories: {mem_count} saved', DIM, WHITE)}\n"
+        f"{style(hint_text, DIM, CYAN)}\n"
+    )
+
+
+def chat_session_with_reason(initial_prompt: str = "") -> str:
+    """Start continuous AI chat (supporting 'chat continue') and return exit reason."""
     client = _validate_ready_client()
     if client is None:
-        return
+        return "back"
 
-    print(
-        f"\nEntering AI Chat (free model: {client.model}).\n"
-        "Type 'exit' or 'back' to return, '/clear' to start a fresh thread, '/help' for options.\n"
-    )
-    _run_chat_loop(client, initial_prompt=initial_prompt)
+    cleaned = initial_prompt.strip()
+    if cleaned.lower() in {"continue", "--continue", "last", "latest"}:
+        try:
+            recent = get_conversations(limit=1)
+        except DatabaseError:
+            recent = []
+        if recent:
+            latest_id = recent[0][0]
+            loaded = _load_resume_context(latest_id)
+            if loaded is not None:
+                _print_chat_welcome(client, resumed_id=latest_id, msg_count=len(loaded))
+                return _run_chat_loop(
+                    client,
+                    conversation_id=latest_id,
+                    initial_history=loaded,
+                )
+        cleaned = ""
+
+    _print_chat_welcome(client)
+    return _run_chat_loop(client, initial_prompt=cleaned)
+
+
+def chat_session(initial_prompt: str = "") -> None:
+    """Start a new persistent multi-turn AI chat session (or 'chat continue')."""
+    chat_session_with_reason(initial_prompt)
 
 
 def _parse_positive_int(raw_value: str) -> Optional[int]:
@@ -245,7 +406,7 @@ def show_history(raw_id: str = "") -> None:
         try:
             conversations = get_conversations()
         except DatabaseError as exc:
-            print(f"Error: Could not load conversation history ({exc}).")
+            print_error(f"Error: Could not load conversation history ({exc}).")
             return
 
         if not conversations:
@@ -303,35 +464,15 @@ def resume_chat(raw_id: str = "") -> None:
         print_warning("Invalid conversation ID. Usage: resume <conversation_id>")
         return
 
-    try:
-        if not conversation_exists(conv_id):
-            print_warning(f"Conversation #{conv_id} not found.")
-            return
-        rows = get_conversation_messages(conv_id)
-    except DatabaseError as exc:
-        print_error(f"Error: Could not resume conversation #{conv_id} ({exc}).")
+    loaded_history = _load_resume_context(conv_id)
+    if loaded_history is None:
         return
 
     client = _validate_ready_client()
     if client is None:
         return
 
-    loaded_history: List[ChatMessage] = [
-        {"role": role, "content": content}
-        for _msg_id, role, content, _model, _created_at in rows
-    ][-MAX_SESSION_MESSAGES:]
-
-    resume_title = style(f"Resuming Conversation #{conv_id}", BOLD, BRIGHT_CYAN)
-    resume_hint = style(
-        "Type 'exit' or 'back' to return, '/clear' to start a fresh thread, '/help' for options.",
-        DIM,
-        CYAN,
-    )
-    print(
-        f"\n{resume_title} "
-        f"({len(loaded_history)} message(s) in context, free model: {style(client.model, GREEN)}).\n"
-        f"{resume_hint}\n"
-    )
+    _print_chat_welcome(client, resumed_id=conv_id, msg_count=len(loaded_history))
     _run_chat_loop(
         client,
         conversation_id=conv_id,
@@ -380,6 +521,67 @@ def delete_history(raw_target: str = "") -> None:
             print_warning(f"Conversation #{conv_id} not found.")
     except DatabaseError as exc:
         print_error(f"Error: Could not delete conversation #{conv_id} ({exc}).")
+
+
+def personalize_assistant(raw_arg: str = "") -> None:
+    """Customize local AI personalization (name, response style, and focus)."""
+    if raw_arg.strip().lower() == "reset":
+        try:
+            reset_preferences()
+            print_success("Personalization preferences reset to defaults.")
+        except DatabaseError as exc:
+            print_error(f"Error: Could not reset preferences ({exc}).")
+        return
+
+    try:
+        prefs = get_preferences()
+    except DatabaseError as exc:
+        print_error(f"Error: Could not load preferences ({exc}).")
+        return
+
+    current_name = prefs["preferred_name"]
+    current_style = prefs["response_style"]
+    current_focus = prefs["focus_area"]
+
+    print_section(
+        "Personalize ZSSFALCON",
+        "Stored locally in SQLite. Press Enter to keep any current value (or run 'personalize reset').",
+    )
+    print(
+        f"Name           : {current_name or '(not set)'}\n"
+        f"Response Style : {current_style}\n"
+        f"Primary Focus  : {current_focus}\n"
+    )
+    try:
+        new_name = input(f"Preferred name [{current_name or 'none'}]: ").strip()
+        new_style = input(
+            f"Response style (e.g., concise, teacher, developer) [{current_style}]: "
+        ).strip()
+        new_focus = input(f"Primary focus [{current_focus}]: ").strip()
+    except (EOFError, KeyboardInterrupt):
+        print("\nPersonalization cancelled.")
+        return
+
+    try:
+        if new_name:
+            set_preference("preferred_name", new_name)
+        if new_style:
+            set_preference("response_style", new_style)
+        if new_focus:
+            set_preference("focus_area", new_focus)
+        updated = get_preferences()
+    except (ValueError, DatabaseError) as exc:
+        print_error(f"Error: Could not save personalization ({exc}).")
+        return
+
+    print()
+    print_success("Personalization updated locally.")
+    print(
+        f"Name           : {updated['preferred_name'] or '(not set)'}\n"
+        f"Response Style : {updated['response_style']}\n"
+        f"Primary Focus  : {updated['focus_area']}\n"
+        f"Tip: Run 'zssfalcon --chat' or 'chat continue' for continuous personal chat.\n"
+    )
 
 
 def setup_assistant() -> None:
@@ -450,12 +652,21 @@ def show_ai_status() -> None:
             memory_status = style("Enabled (unavailable)", YELLOW)
     else:
         memory_status = style("Disabled", DIM, GRAY)
+    try:
+        prefs = get_preferences()
+        user_label = prefs.get("preferred_name") or "(not set)"
+        style_label = prefs.get("response_style", "concise and friendly")
+    except DatabaseError:
+        user_label = "(unavailable)"
+        style_label = "concise and friendly"
+
     print_section("AI Assistant Status")
     print(
         f"Provider    : OpenRouter\n"
         f"Model       : {style(model, BOLD, BRIGHT_CYAN)}\n"
         f"Free Policy : {policy_status}\n"
         f"API Key     : {key_status}\n"
+        f"User        : {user_label} ({style_label})\n"
         f"Memory      : {memory_status}\n"
         f"Config File : {settings.ENV_FILE}\n"
         f"Max Input   : {settings.OPENROUTER_MAX_INPUT_CHARS} chars\n"

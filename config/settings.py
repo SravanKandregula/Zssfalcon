@@ -71,6 +71,9 @@ except ValueError:
 _raw_memory_enabled = os.getenv("MEMORY_ENABLED", "true").strip().lower()
 MEMORY_ENABLED = _raw_memory_enabled not in {"0", "false", "no", "off"}
 
+_raw_default_chat = os.getenv("DEFAULT_CHAT_MODE", "false").strip().lower()
+DEFAULT_CHAT_MODE = _raw_default_chat in {"1", "true", "yes", "on"}
+
 
 def save_ai_settings(
     api_key: str,

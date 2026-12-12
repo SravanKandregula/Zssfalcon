@@ -94,9 +94,9 @@ class TestTerminalUI(unittest.TestCase):
         mock_tty = MagicMock()
         fake_stdout = _FakeTTYStream()
 
-        # Start on page 0 ("AI & Files"), move RIGHT to page 1 ("History & Memory"),
-        # move LEFT back to page 0, move DOWN to "ask-file", press ENTER.
-        key_sequence = ["RIGHT", "LEFT", "DOWN", "ENTER"]
+        # Start on page 0 ("AI & Files": chat, ask, ask-file, ai-status),
+        # move RIGHT to page 1, move LEFT back to page 0, move DOWN twice to "ask-file", press ENTER.
+        key_sequence = ["RIGHT", "LEFT", "DOWN", "DOWN", "ENTER"]
         with patch("core.ui._termios", mock_termios):
             with patch("core.ui._tty", mock_tty):
                 with patch("core.ui.sys.stdin.isatty", return_value=True):

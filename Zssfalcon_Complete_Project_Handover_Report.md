@@ -294,6 +294,7 @@ zssfalcon/
 │   ├── db.py
 │   ├── history.py
 │   ├── memory.py
+│   ├── preferences.py
 │   └── zssfalcon.db
 │
 ├── logs/
@@ -309,6 +310,7 @@ zssfalcon/
     ├── test_history.py
     ├── test_integration.py
     ├── test_memory.py
+    ├── test_personalize.py
     ├── test_settings.py
     └── test_ui.py
 ```
@@ -323,7 +325,7 @@ zssfalcon/
 | `core/logger.py` | File logging (`logs/zssfalcon.log`) with level configuration | Verified working |
 | `core/ui.py` | Falcon ASCII logo, ANSI colors, live spinner, readline arrows/Tab, & `menu` | Verified (CLI + unit-tested) |
 | `core/ai/openrouter.py` | Zero-dependency OpenRouter client enforcing free-only models & limits | Verified (unit-tested + live) |
-| `core/commands/ai_commands.py` | `setup`, `ask`, `chat`, `history`, `resume`, `delete-history`, `ai-status` | Verified (CLI + unit-tested) |
+| `core/commands/ai_commands.py` | `setup`, `personalize`, `ask`, `chat`, `history`, `resume`, `delete-history`, `ai-status` | Verified (CLI + unit-tested) |
 | `core/commands/file_commands.py` | `ask-file` explicit local UTF-8 text file Q&A with privacy/limit checks | Verified (unit-tested) |
 | `core/commands/memory_commands.py` | `remember`, `memories`, `forget` user-controlled memory commands | Verified (CLI + unit-tested) |
 | `core/commands/system_commands.py` | `about`, `hello`, `help`, `clear` commands | Verified working |
@@ -333,8 +335,9 @@ zssfalcon/
 | `database/db.py` | SQLite connection management, additive schema init, `DatabaseError`, user CRUD | Verified working |
 | `database/history.py` | Local SQLite conversation & message persistence (`conversations`, `messages`) | Verified (unit-tested) |
 | `database/memory.py` | Local SQLite user-controlled persistent memory (`memories`) | Verified (unit-tested) |
+| `database/preferences.py` | Local SQLite personalization (`preferred_name`, `response_style`, `focus_area`) | Verified (unit-tested) |
 | `database/zssfalcon.db` | Persistent SQLite storage (1 existing `Sravan` row preserved) | Verified |
-| `tests/` | Automated `unittest` suite (55 unit + integration tests using temp DBs/logs) | Verified passing |
+| `tests/` | Automated `unittest` suite (59 unit + integration tests using temp DBs/logs) | Verified passing |
 | `.env` | App configuration (`chmod 600`) | Verified working |
 | `.env.example` | Safe environment template including OpenRouter & memory placeholders | Updated |
 | `.gitignore` | Ignore `.env`, `.venv/`, `logs/`, `database/*.db`, build artifacts, caches | Populated & verified |
@@ -353,7 +356,8 @@ zssfalcon/
 | `about`, `hello`, `help`, `menu`, `setup`, `clear`, `exit` | Verified |
 | `ask <prompt>` (OpenRouter free-model Q&A, saved locally) | Verified (mocked tests + live CLI) |
 | `ask-file <path>` (explicit local text file Q&A with secret/size guards) | Verified (unit-tested) |
-| `chat` (multi-turn AI session with `/clear`, `/help`, `exit`, SQLite persistence) | Verified (mocked tests) |
+| `chat [continue]` (continuous personal AI chat with slash commands `/remember`, `/file`, `/personalize`, etc.) | Verified (unit-tested) |
+| `personalize [reset]` & `--chat` / `DEFAULT_CHAT_MODE` | Verified (unit-tested + CLI) |
 | `history [id]` (list saved conversations or inspect transcript) | Verified (CLI + temp DB tests) |
 | `resume <id>` (reload saved conversation into chat context) | Verified (mocked tests) |
 | `delete-history <id\|all>` (delete one or clear all conversations) | Verified (temp DB tests) |
@@ -368,7 +372,7 @@ zssfalcon/
 | SQLite initialization & user CRUD (`users`, `conversations`, `messages`, `memories`) | Verified |
 | File logging (`core/logger.py` -> `logs/zssfalcon.log`) | Verified |
 | End-to-end integration tests across restarts (`tests/test_integration.py`) | Verified passing |
-| Automated test suite (`tests/`, 55 tests) | Verified passing |
+| Automated test suite (`tests/`, 59 tests) | Verified passing |
 | Security & configuration review | Verified |
 
 ---
@@ -381,8 +385,9 @@ All planned phases (Phases 1–11, Milestones 12.1–12.4, Phase 13 integration/
 
 **Current verified state:**
 - `.venv` has `zssfalcon` installed in editable mode (`.venv/bin/zssfalcon`) alongside `python-dotenv==1.2.1`; OpenRouter requests use Python stdlib (`urllib.request`, `json`) with zero extra dependencies.
-- All 55 tests in `tests/` (unit + end-to-end restart integration tests) pass via `.venv/bin/python -m unittest discover -s tests -v` using temporary directories and mocked HTTP responses without modifying `database/zssfalcon.db`.
-- Type-safety audit across all 30 Python files passed with 0 untyped functions and 0 `# type: ignore` suppressions.
+- All 59 tests in `tests/` (unit + end-to-end restart integration tests) pass via `.venv/bin/python -m unittest discover -s tests -v` using temporary directories and mocked HTTP responses without modifying `database/zssfalcon.db`.
+- Type-safety audit across all 32 Python files passed with 0 untyped functions and 0 `# type: ignore` suppressions.
+- Continuous Personal AI Chat & Personalization: `personalize [reset]` (`database/preferences.py`), `chat continue`, `--chat` / `DEFAULT_CHAT_MODE`, personalized prompt injection (registered user name + style + focus + memories), and full in-chat slash commands (`/remember`, `/memories`, `/forget`, `/file`, `/history`, `/resume`, `/personalize`, `/status`, `/clear`, `/help`).
 - Enhanced terminal UI (`core/ui.py` + `assets/zssfalcon-logo.png`): framed geometric Falcon + `>` chevron banner in violet/white palette, Markdown-to-TTY formatting, direct natural-language routing at `zssfalcon > `, typo suggestions, live AI `Spinner`, `readline` arrows/Tab, and interactive `menu` (`←`/`→`/`↑`/`↓`/`1-9` + `Enter`).
 - Verified fresh-device wheel installation (`pip install --no-deps dist/zssfalcon-1.0.0-py3-none-any.whl`) in an isolated temp venv outside the repository (`~/.zssfalcon` / `$ZSSFALCON_HOME` auto-created DB, logs, and `.env` path), plus interactive `setup` command (`getpass` hidden input, `0600` `.env`, free-model check).
 - Pushed `main` to GitHub (`https://github.com/SravanKandregula/Zssfalcon`).
@@ -683,7 +688,7 @@ Create `README.md` documenting:
 | 6 | Logging system | Verified complete |
 | 7 | Error handling | Verified complete |
 | 8 | Advanced command architecture | Verified complete |
-| 9 | Automated testing | Verified complete (55 tests passing) |
+| 9 | Automated testing | Verified complete (59 tests passing) |
 | 10 | Documentation | Verified complete (`README.md`) |
 | 11 | Security and configuration review | Verified complete |
 | 12.1 | Free OpenRouter AI client + `ask`, `chat`, `ai-status` | Verified complete (mocked tests + live CLI check) |
@@ -1116,7 +1121,7 @@ Follow this sequence after the handover:
 - [x] Set up `.venv`, `.gitignore`, `.env.example`, and pinned `requirements.txt`.
 - [x] Implement logging (`core/logger.py` -> `logs/zssfalcon.log`) and error handling (`DatabaseError`, interrupt handling, command isolation).
 - [x] Refactor to registry-based command dispatcher (`core/dispatcher.py`, `core/commands/`).
-- [x] Complete automated tests (`tests/` — 55/55 passing).
+- [x] Complete automated tests (`tests/` — 59/59 passing).
 - [x] Document architecture and installation (`README.md`).
 - [x] Complete security and configuration review (`subprocess.run` without shell, `.env` `0600` permissions, parameterized SQL, no secret logging).
 - [x] Define ZSSFALCON product vision (Free, Private, Lightweight Personal Terminal AI Assistant via OpenRouter free models).
@@ -1132,7 +1137,7 @@ Follow this sequence after the handover:
 
 **All planned phases complete, verified on fresh-device wheel install, and pushed to GitHub.**
 
-ZSSFALCON has completed its entire foundational and v1.0.0 product roadmap plus explicit local file assistance (`ask-file`), zero-edit `setup` onboarding, and enhanced terminal UI (`core/ui.py` + `assets/zssfalcon-logo.png` with framed Falcon+chevron logo, direct natural-language routing, typo hints, live spinner, readline arrows, and `menu` navigator): a packaged, zero-dependency-AI terminal assistant (`zssfalcon`) powered by OpenRouter free models (`openrouter/free` / `:free` only), explicit `Limit exceeded` handling for oversized tasks and exhausted credits, local SQLite conversation history (`history`, `resume`, `delete-history`), user-controlled persistent memory (`remember`, `memories`, `forget`), strict type safety (0 issues across 30 files), privacy-safe logging, and 55 passing unit + integration tests.
+ZSSFALCON has completed its entire foundational and v1.0.0 product roadmap plus explicit local file assistance (`ask-file`), zero-edit `setup` onboarding, continuous personalized AI chat (`chat continue`, `--chat`, `personalize`, in-chat slash commands), and enhanced terminal UI (`core/ui.py` + `assets/zssfalcon-logo.png`): a packaged, zero-dependency-AI terminal assistant (`zssfalcon`) powered by OpenRouter free models (`openrouter/free` / `:free` only), explicit `Limit exceeded` handling for oversized tasks and exhausted credits, local SQLite conversation history (`history`, `resume`, `delete-history`), user-controlled persistent memory (`remember`, `memories`, `forget`), strict type safety (0 issues across 32 files), privacy-safe logging, and 59 passing unit + integration tests.
 
 ### Confirmed achievements
 
@@ -1141,7 +1146,7 @@ ZSSFALCON has completed its entire foundational and v1.0.0 product roadmap plus 
 - Additive SQLite schema (`users`, `conversations`, `messages`, `memories`) with parameterized queries, foreign-key cascade, and `DatabaseError` handling while preserving `ID: 1 | Name: Sravan`.
 - Zero-dependency OpenRouter free-only client (`core/ai/openrouter.py`) and AI/file/history/memory CLI commands (`core/commands/ai_commands.py`, `core/commands/file_commands.py`, `core/commands/memory_commands.py`).
 - Centralized file logging (`logs/zssfalcon.log`) and graceful error/interrupt handling.
-- Automated `unittest` suite (`tests/` — 55/55 passing, including end-to-end restart integration tests) using isolated temporary directories and mocked HTTP responses.
+- Automated `unittest` suite (`tests/` — 59/59 passing, including end-to-end restart integration tests) using isolated temporary directories and mocked HTTP responses.
 - Complete other-device installation (`pip install git+https://github.com/SravanKandregula/Zssfalcon.git`), interactive `setup` guide, AI free-policy, memory, file assistance, and architecture documentation in `README.md` and synchronized `.docx`/`.md` handover reports.
 - Published to GitHub (`https://github.com/SravanKandregula/Zssfalcon`) with `.gitignore` protecting `.env`, `.venv/`, `logs/`, `database/*.db`, and build artifacts.
 

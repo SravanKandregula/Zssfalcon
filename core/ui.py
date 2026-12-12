@@ -59,8 +59,8 @@ MenuItem = Tuple[str, str, str]  # (command_key, usage_label, description)
 MenuCategory = Tuple[str, Sequence[MenuItem]]
 
 _COMMAND_GROUPS: Sequence[Tuple[str, Tuple[str, ...]]] = (
-    ("Setup & Navigation", ("setup", "menu", "help", "ai-status", "clear", "exit")),
-    ("Free AI & Files", ("ask <prompt>", "ask-file <path>", "chat")),
+    ("Setup & Navigation", ("setup", "personalize [reset]", "menu", "help", "ai-status", "clear", "exit")),
+    ("Free AI & Files", ("chat [continue]", "ask <prompt>", "ask-file <path>")),
     ("Conversation History", ("history [id]", "resume <id>", "delete-history <id|all>")),
     ("Persistent Memory", ("remember <note>", "memories", "forget <id|all>")),
     ("Users & Info", ("add-user", "list-users", "about", "hello")),
