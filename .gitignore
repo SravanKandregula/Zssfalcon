@@ -6,6 +6,7 @@ __pycache__/
 .pytest_cache/
 logs/
 database/*.db
+.zssfalcon_history
 build/
 dist/
 *.egg-info/

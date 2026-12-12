@@ -129,7 +129,8 @@ Never commit `.env` to version control.
 |---|---|
 | `about` | Show application name, version, and author |
 | `hello` | Display a greeting |
-| `help` | List all available commands |
+| `help` | List all available commands grouped by category |
+| `menu` | Browse and run commands interactively with arrow keys (`←`/`→`/`↑`/`↓` + `Enter`) |
 | `setup` | Interactively configure your free OpenRouter API key and model |
 | `ask <prompt>` | Ask the free AI assistant a single question (saved locally) |
 | `ask-file <path>` | Explicitly read a local UTF-8 text file and ask the AI about it |
@@ -164,6 +165,7 @@ zssfalcon/
 │   ├── __init__.py
 │   ├── dispatcher.py             # Type-safe argument-aware command registry & router
 │   ├── logger.py                 # File logging setup (logs/zssfalcon.log)
+│   ├── ui.py                     # Falcon logo, ANSI colors, spinner, readline, & arrow menu
 │   ├── ai/
 │   │   ├── __init__.py
 │   │   └── openrouter.py         # Zero-dependency OpenRouter free-only AI client
@@ -192,7 +194,8 @@ zssfalcon/
     ├── test_history.py
     ├── test_integration.py
     ├── test_memory.py
-    └── test_settings.py
+    ├── test_settings.py
+    └── test_ui.py
 ```
 
 ## Strict Free-Usage, Privacy & Limit Policy

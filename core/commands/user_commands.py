@@ -1,6 +1,18 @@
 from __future__ import annotations
 
 from core.logger import get_logger
+from core.ui import (
+    BOLD,
+    DIM,
+    GRAY,
+    GREEN,
+    WHITE,
+    print_error,
+    print_section,
+    print_success,
+    print_warning,
+    style,
+)
 from database.db import DatabaseError, add_user, get_users
 
 logger = get_logger("commands.user")
@@ -16,18 +28,18 @@ def register_user() -> None:
         return
 
     if not name:
-        print("Name cannot be empty.")
+        print_warning("Name cannot be empty.")
         logger.warning("Rejected empty user name during registration")
         return
 
     try:
         add_user(name)
-        print(f"User '{name}' registered successfully!")
+        print_success(f"User '{name}' registered successfully!")
     except ValueError as exc:
-        print(str(exc))
+        print_warning(str(exc))
         logger.warning("Validation error during registration: %s", exc)
     except DatabaseError as exc:
-        print(f"Error: Could not register user ({exc}).")
+        print_error(f"Error: Could not register user ({exc}).")
         logger.error("Database error during registration: %s", exc)
 
 
@@ -36,16 +48,18 @@ def display_users() -> None:
     try:
         users = get_users()
     except DatabaseError as exc:
-        print(f"Error: Could not retrieve users ({exc}).")
+        print_error(f"Error: Could not retrieve users ({exc}).")
         logger.error("Database error while listing users: %s", exc)
         return
 
     if not users:
-        print("No users registered yet.")
+        print_warning("No users registered yet.")
         return
 
-    print("\nRegistered Users:")
-    print("-" * 45)
-
+    print_section("Registered Users")
     for user_id, name, created_at in users:
-        print(f"ID: {user_id} | Name: {name} | Created: {created_at}")
+        id_col = style(f"ID: {user_id}", BOLD, GREEN)
+        name_col = style(f"Name: {name}", BOLD, WHITE)
+        created_col = style(f"Created: {created_at}", DIM, GRAY)
+        print(f"{id_col} | {name_col} | {created_col}")
+    print()

@@ -6,6 +6,7 @@ from typing import Iterable, Optional, Tuple
 
 from config.settings import APP_AUTHOR, APP_NAME, APP_VERSION
 from core.logger import get_logger
+from core.ui import BRIGHT_CYAN, BOLD, GREEN, print_grouped_help, print_section, style
 
 logger = get_logger("commands.system")
 
@@ -13,6 +14,7 @@ DEFAULT_HELP_ENTRIES: Tuple[Tuple[str, str], ...] = (
     ("about", "Show application information"),
     ("hello", "Display a greeting"),
     ("help", "Show available commands"),
+    ("menu", "Browse and run commands with arrow keys"),
     ("setup", "Configure your free OpenRouter API key and model"),
     ("ask <prompt>", "Ask the free AI assistant a question"),
     ("ask-file <path>", "Ask the free AI about an explicit local text file"),
@@ -33,27 +35,23 @@ DEFAULT_HELP_ENTRIES: Tuple[Tuple[str, str], ...] = (
 
 def show_about() -> None:
     """Display application metadata loaded from environment settings."""
+    print_section(f"{APP_NAME} — Application Information")
     print(
-        f"\nApplication : {APP_NAME}\n"
-        f"Version     : {APP_VERSION}\n"
+        f"Application : {style(APP_NAME, BOLD, BRIGHT_CYAN)}\n"
+        f"Version     : {style(APP_VERSION, GREEN)}\n"
         f"Author      : {APP_AUTHOR}\n"
     )
 
 
 def show_hello() -> None:
     """Display a greeting for the application."""
-    print(f"Hello from {APP_NAME}!")
+    print(style(f"Hello from {APP_NAME}!", BOLD, BRIGHT_CYAN))
 
 
 def show_help(commands: Optional[Iterable[Tuple[str, str]]] = None) -> None:
     """Display available CLI commands and their descriptions."""
     entries = list(commands) if commands is not None else list(DEFAULT_HELP_ENTRIES)
-    width = max((len(name) for name, _ in entries), default=10)
-    lines = ["", "Available Commands:", ""]
-    for name, description in entries:
-        lines.append(f"{name.ljust(width)} - {description}")
-    lines.append("")
-    print("\n".join(lines))
+    print_grouped_help(entries)
 
 
 def clear_terminal() -> None:

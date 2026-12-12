@@ -13,6 +13,22 @@ from core.ai.openrouter import (
     is_free_model,
 )
 from core.logger import get_logger
+from core.ui import (
+    BRIGHT_CYAN,
+    BOLD,
+    CYAN,
+    DIM,
+    GRAY,
+    GREEN,
+    Spinner,
+    WHITE,
+    YELLOW,
+    print_error,
+    print_section,
+    print_success,
+    print_warning,
+    style,
+)
 from database.db import DatabaseError
 from database.history import (
     add_message,
@@ -60,14 +76,18 @@ def _send_and_display(
 ) -> Optional[AIResponse]:
     """Send messages to OpenRouter, print the reply, and append assistant turn."""
     try:
-        response = client.chat(messages, system_prompt=_build_system_prompt())
+        with Spinner(f"Thinking ({client.model})..."):
+            response = client.chat(messages, system_prompt=_build_system_prompt())
     except AIError as exc:
-        print(f"\nAI Error: {exc}\n")
+        print()
+        print_error(f"AI Error: {exc}")
+        print()
         return None
 
-    print(f"\nZSSFALCON ({response.model}):\n{response.content}\n")
+    header = style(f"ZSSFALCON ({response.model}):", BOLD, BRIGHT_CYAN)
+    print(f"\n{header}\n{response.content}\n")
     if response.truncated:
-        print(
+        print_warning(
             "[Limit exceeded notice: Output was truncated at the free model's "
             "response limit. Ask ZSSFALCON to continue or break the task into smaller parts.]\n"
         )
@@ -226,60 +246,67 @@ def show_history(raw_id: str = "") -> None:
             return
 
         if not conversations:
-            print("No saved conversations yet.")
+            print_warning("No saved conversations yet.")
             return
 
-        print("\nSaved Conversations:")
-        print("-" * 70)
+        print_section("Saved Conversations:", "Use 'history <id>' to read or 'resume <id>' to continue.")
         for conv_id, title, created_at, msg_count in conversations:
-            print(f"ID: {conv_id} | Messages: {msg_count} | Created: {created_at} | {title}")
-        print("\nTip: Use 'history <id>' to read or 'resume <id>' to continue a chat.")
+            id_col = style(f"ID: {conv_id}", BOLD, GREEN)
+            meta = style(f"Messages: {msg_count} | Created: {created_at}", DIM, GRAY)
+            print(f"{id_col} | {meta} | {style(title, WHITE)}")
+        print()
         return
 
     conv_id = _parse_positive_int(target)
     if conv_id is None:
-        print("Invalid conversation ID. Usage: history [conversation_id]")
+        print_warning("Invalid conversation ID. Usage: history [conversation_id]")
         return
 
     try:
         if not conversation_exists(conv_id):
-            print(f"Conversation #{conv_id} not found.")
+            print_warning(f"Conversation #{conv_id} not found.")
             return
         rows = get_conversation_messages(conv_id)
     except DatabaseError as exc:
-        print(f"Error: Could not load conversation #{conv_id} ({exc}).")
+        print_error(f"Error: Could not load conversation #{conv_id} ({exc}).")
         return
 
     if not rows:
-        print(f"Conversation #{conv_id} has no messages.")
+        print_warning(f"Conversation #{conv_id} has no messages.")
         return
 
-    print(f"\nConversation #{conv_id}:")
-    print("-" * 70)
+    print_section(f"Conversation #{conv_id}")
     for _msg_id, role, content, model, created_at in rows:
-        speaker = "YOU" if role == "user" else f"ZSSFALCON ({model or 'free'})"
-        print(f"[{created_at}] {speaker}:\n{content}\n")
+        speaker_label = "YOU" if role == "user" else f"ZSSFALCON ({model or 'free'})"
+        speaker_color = YELLOW if role == "user" else BRIGHT_CYAN
+        print(f"{style(f'[{created_at}]', DIM, GRAY)} {style(speaker_label + ':', BOLD, speaker_color)}\n{content}\n")
 
 
 def resume_chat(raw_id: str = "") -> None:
     """Load an existing local conversation and continue it in AI chat mode."""
     target = raw_id.strip()
     if not target:
+        try:
+            target = input("Enter conversation ID to resume: ").strip()
+        except (EOFError, KeyboardInterrupt):
+            print("\nResume cancelled.")
+            return
+    if not target:
         print("Usage: resume <conversation_id>")
         return
 
     conv_id = _parse_positive_int(target)
     if conv_id is None:
-        print("Invalid conversation ID. Usage: resume <conversation_id>")
+        print_warning("Invalid conversation ID. Usage: resume <conversation_id>")
         return
 
     try:
         if not conversation_exists(conv_id):
-            print(f"Conversation #{conv_id} not found.")
+            print_warning(f"Conversation #{conv_id} not found.")
             return
         rows = get_conversation_messages(conv_id)
     except DatabaseError as exc:
-        print(f"Error: Could not resume conversation #{conv_id} ({exc}).")
+        print_error(f"Error: Could not resume conversation #{conv_id} ({exc}).")
         return
 
     client = _validate_ready_client()
@@ -291,10 +318,16 @@ def resume_chat(raw_id: str = "") -> None:
         for _msg_id, role, content, _model, _created_at in rows
     ][-MAX_SESSION_MESSAGES:]
 
+    resume_title = style(f"Resuming Conversation #{conv_id}", BOLD, BRIGHT_CYAN)
+    resume_hint = style(
+        "Type 'exit' or 'back' to return, '/clear' to start a fresh thread, '/help' for options.",
+        DIM,
+        CYAN,
+    )
     print(
-        f"\nResuming Conversation #{conv_id} ({len(loaded_history)} message(s) in context, "
-        f"free model: {client.model}).\n"
-        "Type 'exit' or 'back' to return, '/clear' to start a fresh thread, '/help' for options.\n"
+        f"\n{resume_title} "
+        f"({len(loaded_history)} message(s) in context, free model: {style(client.model, GREEN)}).\n"
+        f"{resume_hint}\n"
     )
     _run_chat_loop(
         client,
@@ -306,6 +339,12 @@ def resume_chat(raw_id: str = "") -> None:
 def delete_history(raw_target: str = "") -> None:
     """Delete a specific local conversation by ID or all conversations with confirmation."""
     target = raw_target.strip()
+    if not target:
+        try:
+            target = input("Enter conversation ID to delete (or 'all'): ").strip()
+        except (EOFError, KeyboardInterrupt):
+            print("\nDeletion cancelled.")
+            return
     if not target:
         print("Usage: delete-history <conversation_id|all>")
         return
@@ -321,32 +360,31 @@ def delete_history(raw_target: str = "") -> None:
             return
         try:
             removed = clear_all_conversations()
-            print(f"Deleted {removed} conversation(s).")
+            print_success(f"Deleted {removed} conversation(s).")
         except DatabaseError as exc:
-            print(f"Error: Could not clear conversation history ({exc}).")
+            print_error(f"Error: Could not clear conversation history ({exc}).")
         return
 
     conv_id = _parse_positive_int(target)
     if conv_id is None:
-        print("Invalid conversation ID. Usage: delete-history <conversation_id|all>")
+        print_warning("Invalid conversation ID. Usage: delete-history <conversation_id|all>")
         return
 
     try:
         if delete_conversation(conv_id):
-            print(f"Conversation #{conv_id} deleted.")
+            print_success(f"Conversation #{conv_id} deleted.")
         else:
-            print(f"Conversation #{conv_id} not found.")
+            print_warning(f"Conversation #{conv_id} not found.")
     except DatabaseError as exc:
-        print(f"Error: Could not delete conversation #{conv_id} ({exc}).")
+        print_error(f"Error: Could not delete conversation #{conv_id} ({exc}).")
 
 
 def setup_assistant() -> None:
     """Interactively configure the free OpenRouter API key and model in .env."""
+    print_section("ZSSFALCON Setup", "Get a free API key at https://openrouter.ai/ (no paid models will ever be used).")
     print(
-        "\nZSSFALCON Setup\n"
         f"Config file : {settings.ENV_FILE}\n"
         f"Database    : {settings.DB_PATH}\n"
-        "Get a free API key at https://openrouter.ai/ (no paid models will ever be used).\n"
     )
     try:
         entered_key = getpass.getpass(
@@ -364,52 +402,55 @@ def setup_assistant() -> None:
     final_model = entered_model or settings.OPENROUTER_MODEL
 
     if not is_free_model(final_model):
-        print(
+        print_error(
             f"Setup blocked: '{final_model}' is not a free model. "
             "Use 'openrouter/free' or a model ending with ':free'."
         )
         return
 
     if not final_key:
-        print("Setup incomplete: No API key provided.")
+        print_warning("Setup incomplete: No API key provided.")
         return
 
     try:
         saved_path = settings.save_ai_settings(final_key, final_model)
     except OSError as exc:
-        print(f"Error: Could not write configuration file ({exc}).")
+        print_error(f"Error: Could not write configuration file ({exc}).")
         logger.error("Failed to save configuration in setup: %s", exc)
         return
 
     logger.info("Updated assistant configuration at %s", saved_path.name)
-    print(
-        f"\nConfiguration saved to {saved_path} (permissions 0600).\n"
-        f"Active free model: {settings.OPENROUTER_MODEL}\n"
-        "You can now run 'ask <question>' or 'chat'.\n"
-    )
+    print()
+    print_success(f"Configuration saved to {saved_path} (permissions 0600).")
+    print(f"Active free model: {style(settings.OPENROUTER_MODEL, BOLD, GREEN)}")
+    print("You can now run 'ask <question>' or 'chat'.\n")
 
 
 def show_ai_status() -> None:
     """Display active AI model, free-policy status, and key configuration state."""
     model = settings.OPENROUTER_MODEL
     policy_status = (
-        "Allowed (free-only policy verified)"
+        style("Allowed (free-only policy verified)", GREEN)
         if is_free_model(model)
-        else "Blocked (non-free model; switch to openrouter/free or ':free')"
+        else style("Blocked (non-free model; switch to openrouter/free or ':free')", YELLOW)
     )
-    key_status = "Configured" if settings.OPENROUTER_API_KEY else "Not set (run 'setup')"
+    key_status = (
+        style("Configured", GREEN)
+        if settings.OPENROUTER_API_KEY
+        else style("Not set (run 'setup')", YELLOW)
+    )
     if settings.MEMORY_ENABLED:
         try:
             mem_count = len(get_memories())
-            memory_status = f"Enabled ({mem_count} saved)"
+            memory_status = style(f"Enabled ({mem_count} saved)", GREEN)
         except DatabaseError:
-            memory_status = "Enabled (unavailable)"
+            memory_status = style("Enabled (unavailable)", YELLOW)
     else:
-        memory_status = "Disabled"
+        memory_status = style("Disabled", DIM, GRAY)
+    print_section("AI Assistant Status")
     print(
-        "\nAI Assistant Status:\n"
         f"Provider    : OpenRouter\n"
-        f"Model       : {model}\n"
+        f"Model       : {style(model, BOLD, BRIGHT_CYAN)}\n"
         f"Free Policy : {policy_status}\n"
         f"API Key     : {key_status}\n"
         f"Memory      : {memory_status}\n"

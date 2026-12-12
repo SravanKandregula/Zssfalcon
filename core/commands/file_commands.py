@@ -7,6 +7,14 @@ from config import settings
 from core.ai.openrouter import AIError, ChatMessage, OpenRouterClient
 from core.commands.ai_commands import _build_system_prompt, _persist_turn
 from core.logger import get_logger
+from core.ui import (
+    BRIGHT_CYAN,
+    BOLD,
+    Spinner,
+    print_error,
+    print_warning,
+    style,
+)
 
 logger = get_logger("commands.file")
 
@@ -103,14 +111,18 @@ def ask_about_file(raw_path: str = "") -> None:
     client = OpenRouterClient()
     messages: List[ChatMessage] = [{"role": "user", "content": prompt}]
     try:
-        response = client.chat(messages, system_prompt=_build_system_prompt())
+        with Spinner(f"Analyzing '{path.name}' ({client.model})..."):
+            response = client.chat(messages, system_prompt=_build_system_prompt())
     except AIError as exc:
-        print(f"\nAI Error: {exc}\n")
+        print()
+        print_error(f"AI Error: {exc}")
+        print()
         return
 
-    print(f"\nZSSFALCON ({response.model}):\n{response.content}\n")
+    header = style(f"ZSSFALCON ({response.model}):", BOLD, BRIGHT_CYAN)
+    print(f"\n{header}\n{response.content}\n")
     if response.truncated:
-        print(
+        print_warning(
             "[Limit exceeded notice: Output was truncated at the free model's "
             "response limit. Ask ZSSFALCON to continue or break the task into smaller parts.]\n"
         )

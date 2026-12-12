@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from core.commands.ai_commands import (
     ask_ai,
@@ -22,6 +22,7 @@ from core.commands.system_commands import (
 )
 from core.commands.user_commands import display_users, register_user
 from core.logger import get_logger
+from core.ui import MenuCategory, print_error, print_warning, run_interactive_menu
 
 logger = get_logger("dispatcher")
 
@@ -115,6 +116,10 @@ class CommandDispatcher:
             for cmd in self._commands.values()
         ]
 
+    def command_names(self) -> List[str]:
+        """Return normalized command names for autocomplete and history."""
+        return list(self._commands.keys())
+
     def get_command(self, name: str) -> Optional[Command]:
         """Look up a registered command by normalized name."""
         return self._commands.get(name.strip().lower())
@@ -138,7 +143,7 @@ class CommandDispatcher:
                 args = parts[1].strip() if len(parts) > 1 else ""
 
         if command is None:
-            print("Unknown command. Type 'help'.")
+            print_warning("Unknown command. Type 'help'.")
             logger.warning("Unknown command entered: %s", exact_key.split(maxsplit=1)[0])
             return True
 
@@ -146,7 +151,7 @@ class CommandDispatcher:
         try:
             command.invoker(args)
         except Exception as exc:
-            print(f"An unexpected error occurred while running '{command.name}'.")
+            print_error(f"An unexpected error occurred while running '{command.name}'.")
             logger.exception("Unhandled error in command '%s': %s", command.name, exc)
             return True
 
@@ -155,6 +160,32 @@ class CommandDispatcher:
 
 def _exit_cli() -> None:
     print("Shutting down Zssfalcon. Goodbye!")
+
+
+def build_menu_categories(dispatcher: CommandDispatcher) -> Sequence[MenuCategory]:
+    """Group registered commands into pages for arrow-key menu navigation."""
+    def _entry(key: str) -> Tuple[str, str, str]:
+        cmd = dispatcher.get_command(key)
+        if cmd is None:
+            return (key, key, "")
+        return (cmd.name, cmd.usage or cmd.name, cmd.description)
+
+    return (
+        ("AI & Files", [_entry("ask"), _entry("ask-file"), _entry("chat"), _entry("ai-status")]),
+        (
+            "History & Memory",
+            [
+                _entry("history"),
+                _entry("resume"),
+                _entry("delete-history"),
+                _entry("remember"),
+                _entry("memories"),
+                _entry("forget"),
+            ],
+        ),
+        ("Users", [_entry("add-user"), _entry("list-users")]),
+        ("System", [_entry("setup"), _entry("about"), _entry("hello"), _entry("help"), _entry("clear")]),
+    )
 
 
 def build_default_dispatcher() -> CommandDispatcher:
@@ -166,6 +197,14 @@ def build_default_dispatcher() -> CommandDispatcher:
         "help",
         lambda: show_help(dispatcher.list_commands()),
         "Show available commands",
+    )
+    dispatcher.register(
+        "menu",
+        lambda: run_interactive_menu(
+            build_menu_categories(dispatcher),
+            dispatcher.dispatch,
+        ),
+        "Browse and run commands with arrow keys",
     )
     dispatcher.register(
         "setup",
