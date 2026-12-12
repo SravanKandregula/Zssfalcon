@@ -1,5 +1,9 @@
 # Zssfalcon
 
+<p align="center">
+  <img src="assets/zssfalcon-logo.png" alt="ZSSFALCON Logo" width="180" />
+</p>
+
 **Your Intelligence. Your Terminal.**
 
 Zssfalcon is a free, private, lightweight personal AI assistant and modular Command-Line Interface (CLI) built in Python with environment-based configuration, SQLite persistence, user-controlled memory, explicit local file Q&A, centralized file logging, and a strict free-model OpenRouter AI client.
@@ -77,8 +81,9 @@ When installed as a package outside the source repo, Zssfalcon automatically sto
    zssfalcon > ai-status
    ```
 5. **Start using your assistant:**
-   - Ask a single question: `ask Explain Python decorators in 3 bullet points`
+   - Ask directly at the prompt: `How do Python decorators work?` (or `ask <question>` / `? <question>`)
    - Ask about a local file: `ask-file notes.txt`
+   - Browse commands with arrows: `menu` (`←`/`→` sections, `↑`/`↓` items, `1-9` quick run, `Enter` run)
    - Start a multi-turn chat: `chat` (`/clear` for a fresh thread, `exit` or `back` to return)
    - Browse or continue past chats: `history`, `history 1`, `resume 1`, `delete-history 1`
    - Save/manage persistent memory: `remember I prefer concise Python examples`, `memories`, `forget 1`
@@ -152,6 +157,8 @@ Never commit `.env` to version control.
 ```text
 zssfalcon/
 ├── main.py                       # Application entry point and interactive CLI loop
+├── assets/
+│   └── zssfalcon-logo.png        # Official ZSSFALCON geometric falcon emblem
 ├── pyproject.toml                # PEP 621 package metadata & zssfalcon script entry point
 ├── setup.cfg                     # Setuptools metadata (compatibility with older pip)
 ├── setup.py                      # Minimal setuptools shim

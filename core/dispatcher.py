@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import difflib
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from core.commands.ai_commands import (
@@ -45,8 +46,13 @@ class Command:
 class CommandDispatcher:
     """Registry and router for CLI commands."""
 
-    def __init__(self) -> None:
+    def __init__(self, fallback_ai: Optional[ArgHandler] = None) -> None:
         self._commands: Dict[str, Command] = {}
+        self._fallback_ai = fallback_ai
+
+    def set_fallback_ai(self, handler: Optional[ArgHandler]) -> None:
+        """Set or update the natural-language fallback handler."""
+        self._fallback_ai = handler
 
     def _add_command(
         self,
@@ -138,13 +144,41 @@ class CommandDispatcher:
             parts = stripped.split(maxsplit=1)
             candidate = parts[0].lower()
             candidate_cmd = self._commands.get(candidate)
-            if candidate_cmd is not None and candidate_cmd.takes_args:
-                command = candidate_cmd
-                args = parts[1].strip() if len(parts) > 1 else ""
+            if candidate_cmd is not None:
+                if candidate_cmd.takes_args:
+                    command = candidate_cmd
+                    args = parts[1].strip() if len(parts) > 1 else ""
+            elif self._fallback_ai is not None and (
+                stripped.startswith("?") or len(parts) > 1 or stripped.endswith("?")
+            ):
+                prompt = stripped[1:].strip() if stripped.startswith("?") else stripped
+                if not prompt:
+                    print_warning("Prompt cannot be empty.")
+                    return True
+                logger.info("Routing natural-language query to AI fallback")
+                try:
+                    self._fallback_ai(prompt)
+                except Exception as exc:
+                    print_error("An unexpected error occurred while contacting AI.")
+                    logger.exception("Unhandled error in AI fallback: %s", exc)
+                return True
 
         if command is None:
-            print_warning("Unknown command. Type 'help'.")
-            logger.warning("Unknown command entered: %s", exact_key.split(maxsplit=1)[0])
+            first_token = stripped.split(maxsplit=1)[0].lower()
+            matches = (
+                []
+                if first_token in self._commands
+                else difflib.get_close_matches(
+                    first_token, self._commands.keys(), n=1, cutoff=0.6
+                )
+            )
+            if matches:
+                print_warning(
+                    f"Unknown command. Did you mean '{matches[0]}'? Type 'help'."
+                )
+            else:
+                print_warning("Unknown command. Type 'help'.")
+            logger.warning("Unknown command entered: %s", first_token)
             return True
 
         logger.info("Executing command: %s", command.name)
@@ -190,7 +224,7 @@ def build_menu_categories(dispatcher: CommandDispatcher) -> Sequence[MenuCategor
 
 def build_default_dispatcher() -> CommandDispatcher:
     """Create a CommandDispatcher populated with the standard Zssfalcon commands."""
-    dispatcher = CommandDispatcher()
+    dispatcher = CommandDispatcher(fallback_ai=ask_ai)
     dispatcher.register("about", show_about, "Show application information")
     dispatcher.register("hello", show_hello, "Display a greeting")
     dispatcher.register(

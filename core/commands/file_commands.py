@@ -8,9 +8,10 @@ from core.ai.openrouter import AIError, ChatMessage, OpenRouterClient
 from core.commands.ai_commands import _build_system_prompt, _persist_turn
 from core.logger import get_logger
 from core.ui import (
-    BRIGHT_CYAN,
     BOLD,
     Spinner,
+    VIOLET,
+    format_ai_response,
     print_error,
     print_warning,
     style,
@@ -119,8 +120,9 @@ def ask_about_file(raw_path: str = "") -> None:
         print()
         return
 
-    header = style(f"ZSSFALCON ({response.model}):", BOLD, BRIGHT_CYAN)
-    print(f"\n{header}\n{response.content}\n")
+    header = style(f"ZSSFALCON ({response.model}):", BOLD, VIOLET)
+    formatted_body = format_ai_response(response.content)
+    print(f"\n{header}\n{formatted_body}\n")
     if response.truncated:
         print_warning(
             "[Limit exceeded notice: Output was truncated at the free model's "

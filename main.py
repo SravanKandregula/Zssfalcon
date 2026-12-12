@@ -22,7 +22,13 @@ logger = get_logger("main")
 
 def show_banner() -> None:
     """Print the CLI startup banner with the ZSSFALCON logo."""
-    print(render_banner(settings.OPENROUTER_MODEL, settings.APP_VERSION))
+    print(
+        render_banner(
+            settings.OPENROUTER_MODEL,
+            settings.APP_VERSION,
+            api_key_configured=bool(settings.OPENROUTER_API_KEY),
+        )
+    )
 
 
 def main() -> int:

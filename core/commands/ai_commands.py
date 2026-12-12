@@ -21,8 +21,10 @@ from core.ui import (
     GRAY,
     GREEN,
     Spinner,
+    VIOLET,
     WHITE,
     YELLOW,
+    format_ai_response,
     print_error,
     print_section,
     print_success,
@@ -84,8 +86,9 @@ def _send_and_display(
         print()
         return None
 
-    header = style(f"ZSSFALCON ({response.model}):", BOLD, BRIGHT_CYAN)
-    print(f"\n{header}\n{response.content}\n")
+    header = style(f"ZSSFALCON ({response.model}):", BOLD, VIOLET)
+    formatted_body = format_ai_response(response.content)
+    print(f"\n{header}\n{formatted_body}\n")
     if response.truncated:
         print_warning(
             "[Limit exceeded notice: Output was truncated at the free model's "

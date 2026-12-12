@@ -61,6 +61,21 @@ class TestDispatcherAndLogger(unittest.TestCase):
         self.assertIn("Unknown command. Type 'help'.", buf.getvalue())
         self.assertIsNotNone(dispatcher.get_command("ai-status"))
 
+    def test_natural_language_fallback_and_typo_suggestion(self) -> None:
+        buf = io.StringIO()
+        with patch("core.dispatcher.ask_ai") as mock_ask:
+            dispatcher = build_default_dispatcher()
+            with redirect_stdout(buf):
+                self.assertTrue(dispatcher.dispatch("How do Python lists work?"))
+                self.assertTrue(dispatcher.dispatch("? summarize"))
+                self.assertTrue(dispatcher.dispatch("hlp"))
+
+        self.assertEqual(
+            [call.args[0] for call in mock_ask.call_args_list],
+            ["How do Python lists work?", "summarize"],
+        )
+        self.assertIn("Did you mean 'help'?", buf.getvalue())
+
     def test_case_insensitive_command_dispatch_and_exit(self) -> None:
         dispatcher = build_default_dispatcher()
         buf = io.StringIO()

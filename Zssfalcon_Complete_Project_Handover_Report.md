@@ -261,6 +261,8 @@ zssfalcon/
 ├── README.md
 ├── Zssfalcon_Complete_Project_Handover_Report.docx
 ├── Zssfalcon_Complete_Project_Handover_Report.md
+├── assets/
+│   └── zssfalcon-logo.png
 ├── main.py
 ├── pyproject.toml
 ├── requirements.txt
@@ -332,7 +334,7 @@ zssfalcon/
 | `database/history.py` | Local SQLite conversation & message persistence (`conversations`, `messages`) | Verified (unit-tested) |
 | `database/memory.py` | Local SQLite user-controlled persistent memory (`memories`) | Verified (unit-tested) |
 | `database/zssfalcon.db` | Persistent SQLite storage (1 existing `Sravan` row preserved) | Verified |
-| `tests/` | Automated `unittest` suite (53 unit + integration tests using temp DBs/logs) | Verified passing |
+| `tests/` | Automated `unittest` suite (55 unit + integration tests using temp DBs/logs) | Verified passing |
 | `.env` | App configuration (`chmod 600`) | Verified working |
 | `.env.example` | Safe environment template including OpenRouter & memory placeholders | Updated |
 | `.gitignore` | Ignore `.env`, `.venv/`, `logs/`, `database/*.db`, build artifacts, caches | Populated & verified |
@@ -366,7 +368,7 @@ zssfalcon/
 | SQLite initialization & user CRUD (`users`, `conversations`, `messages`, `memories`) | Verified |
 | File logging (`core/logger.py` -> `logs/zssfalcon.log`) | Verified |
 | End-to-end integration tests across restarts (`tests/test_integration.py`) | Verified passing |
-| Automated test suite (`tests/`, 53 tests) | Verified passing |
+| Automated test suite (`tests/`, 55 tests) | Verified passing |
 | Security & configuration review | Verified |
 
 ---
@@ -379,9 +381,9 @@ All planned phases (Phases 1–11, Milestones 12.1–12.4, Phase 13 integration/
 
 **Current verified state:**
 - `.venv` has `zssfalcon` installed in editable mode (`.venv/bin/zssfalcon`) alongside `python-dotenv==1.2.1`; OpenRouter requests use Python stdlib (`urllib.request`, `json`) with zero extra dependencies.
-- All 53 tests in `tests/` (unit + end-to-end restart integration tests) pass via `.venv/bin/python -m unittest discover -s tests -v` using temporary directories and mocked HTTP responses without modifying `database/zssfalcon.db`.
+- All 55 tests in `tests/` (unit + end-to-end restart integration tests) pass via `.venv/bin/python -m unittest discover -s tests -v` using temporary directories and mocked HTTP responses without modifying `database/zssfalcon.db`.
 - Type-safety audit across all 30 Python files passed with 0 untyped functions and 0 `# type: ignore` suppressions.
-- Enhanced terminal UI (`core/ui.py`): Falcon ASCII logo banner, color-styled grouped `help`, live AI `Spinner`, `readline` arrow-key/Tab command history, and interactive `menu` command navigator (`←`/`→`/`↑`/`↓` + `Enter`).
+- Enhanced terminal UI (`core/ui.py` + `assets/zssfalcon-logo.png`): framed geometric Falcon + `>` chevron banner in violet/white palette, Markdown-to-TTY formatting, direct natural-language routing at `zssfalcon > `, typo suggestions, live AI `Spinner`, `readline` arrows/Tab, and interactive `menu` (`←`/`→`/`↑`/`↓`/`1-9` + `Enter`).
 - Verified fresh-device wheel installation (`pip install --no-deps dist/zssfalcon-1.0.0-py3-none-any.whl`) in an isolated temp venv outside the repository (`~/.zssfalcon` / `$ZSSFALCON_HOME` auto-created DB, logs, and `.env` path), plus interactive `setup` command (`getpass` hidden input, `0600` `.env`, free-model check).
 - Pushed `main` to GitHub (`https://github.com/SravanKandregula/Zssfalcon`).
 - Packaged CLI smoke run (`printf "help\nai-status\nmemories\nhistory\nlist-users\nexit\n" | .venv/bin/zssfalcon`) passed cleanly and preserved existing database record `ID: 1 | Name: Sravan | Created: 2026-12-12 14:52:14` (and live `openrouter/free` response verified earlier with `nvidia/nemotron-3.5-super-vl:free`).
@@ -681,7 +683,7 @@ Create `README.md` documenting:
 | 6 | Logging system | Verified complete |
 | 7 | Error handling | Verified complete |
 | 8 | Advanced command architecture | Verified complete |
-| 9 | Automated testing | Verified complete (53 tests passing) |
+| 9 | Automated testing | Verified complete (55 tests passing) |
 | 10 | Documentation | Verified complete (`README.md`) |
 | 11 | Security and configuration review | Verified complete |
 | 12.1 | Free OpenRouter AI client + `ask`, `chat`, `ai-status` | Verified complete (mocked tests + live CLI check) |
@@ -1114,7 +1116,7 @@ Follow this sequence after the handover:
 - [x] Set up `.venv`, `.gitignore`, `.env.example`, and pinned `requirements.txt`.
 - [x] Implement logging (`core/logger.py` -> `logs/zssfalcon.log`) and error handling (`DatabaseError`, interrupt handling, command isolation).
 - [x] Refactor to registry-based command dispatcher (`core/dispatcher.py`, `core/commands/`).
-- [x] Complete automated tests (`tests/` — 53/53 passing).
+- [x] Complete automated tests (`tests/` — 55/55 passing).
 - [x] Document architecture and installation (`README.md`).
 - [x] Complete security and configuration review (`subprocess.run` without shell, `.env` `0600` permissions, parameterized SQL, no secret logging).
 - [x] Define ZSSFALCON product vision (Free, Private, Lightweight Personal Terminal AI Assistant via OpenRouter free models).
@@ -1130,7 +1132,7 @@ Follow this sequence after the handover:
 
 **All planned phases complete, verified on fresh-device wheel install, and pushed to GitHub.**
 
-ZSSFALCON has completed its entire foundational and v1.0.0 product roadmap plus explicit local file assistance (`ask-file`), zero-edit `setup` onboarding, and enhanced terminal UI (`core/ui.py` with Falcon logo, live spinner, readline arrows, and `menu` navigator): a packaged, zero-dependency-AI terminal assistant (`zssfalcon`) powered by OpenRouter free models (`openrouter/free` / `:free` only), explicit `Limit exceeded` handling for oversized tasks and exhausted credits, local SQLite conversation history (`history`, `resume`, `delete-history`), user-controlled persistent memory (`remember`, `memories`, `forget`), strict type safety (0 issues across 30 files), privacy-safe logging, and 53 passing unit + integration tests.
+ZSSFALCON has completed its entire foundational and v1.0.0 product roadmap plus explicit local file assistance (`ask-file`), zero-edit `setup` onboarding, and enhanced terminal UI (`core/ui.py` + `assets/zssfalcon-logo.png` with framed Falcon+chevron logo, direct natural-language routing, typo hints, live spinner, readline arrows, and `menu` navigator): a packaged, zero-dependency-AI terminal assistant (`zssfalcon`) powered by OpenRouter free models (`openrouter/free` / `:free` only), explicit `Limit exceeded` handling for oversized tasks and exhausted credits, local SQLite conversation history (`history`, `resume`, `delete-history`), user-controlled persistent memory (`remember`, `memories`, `forget`), strict type safety (0 issues across 30 files), privacy-safe logging, and 55 passing unit + integration tests.
 
 ### Confirmed achievements
 
@@ -1139,7 +1141,7 @@ ZSSFALCON has completed its entire foundational and v1.0.0 product roadmap plus 
 - Additive SQLite schema (`users`, `conversations`, `messages`, `memories`) with parameterized queries, foreign-key cascade, and `DatabaseError` handling while preserving `ID: 1 | Name: Sravan`.
 - Zero-dependency OpenRouter free-only client (`core/ai/openrouter.py`) and AI/file/history/memory CLI commands (`core/commands/ai_commands.py`, `core/commands/file_commands.py`, `core/commands/memory_commands.py`).
 - Centralized file logging (`logs/zssfalcon.log`) and graceful error/interrupt handling.
-- Automated `unittest` suite (`tests/` — 53/53 passing, including end-to-end restart integration tests) using isolated temporary directories and mocked HTTP responses.
+- Automated `unittest` suite (`tests/` — 55/55 passing, including end-to-end restart integration tests) using isolated temporary directories and mocked HTTP responses.
 - Complete other-device installation (`pip install git+https://github.com/SravanKandregula/Zssfalcon.git`), interactive `setup` guide, AI free-policy, memory, file assistance, and architecture documentation in `README.md` and synchronized `.docx`/`.md` handover reports.
 - Published to GitHub (`https://github.com/SravanKandregula/Zssfalcon`) with `.gitignore` protecting `.env`, `.venv/`, `logs/`, `database/*.db`, and build artifacts.
 

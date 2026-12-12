@@ -12,6 +12,7 @@ from core.ui import (
     FALCON_LOGO,
     Spinner,
     configure_readline,
+    format_ai_response,
     parse_key_sequence,
     print_grouped_help,
     render_banner,
@@ -55,6 +56,17 @@ class TestTerminalUI(unittest.TestCase):
         self.assertEqual(parse_key_sequence("\t"), "TAB")
         self.assertEqual(parse_key_sequence("q"), "QUIT")
         self.assertEqual(parse_key_sequence("\x1b"), "QUIT")
+        self.assertEqual(parse_key_sequence("2"), "NUM:2")
+
+    def test_format_ai_response_non_tty_preserves_text(self) -> None:
+        sample = "### Heading\nUse `print()` for **output**."
+        with patch("core.ui.is_interactive_tty", return_value=False):
+            self.assertEqual(format_ai_response(sample), sample)
+        with patch("core.ui.is_interactive_tty", return_value=True):
+            styled = format_ai_response(sample)
+            self.assertIn("Heading", styled)
+            self.assertIn("print()", styled)
+            self.assertIn("output", styled)
 
     def test_menu_non_tty_falls_back_to_grouped_help(self) -> None:
         dispatcher = build_default_dispatcher()

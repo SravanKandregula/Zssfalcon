@@ -3,6 +3,7 @@ from __future__ import annotations
 import itertools
 import os
 from pathlib import Path
+import re
 import shutil
 import sys
 import threading
@@ -33,6 +34,8 @@ RESET = "\033[0m"
 BOLD = "\033[1m"
 DIM = "\033[2m"
 REVERSE = "\033[7m"
+VIOLET = "\033[38;5;141m"
+PURPLE = "\033[95m"
 CYAN = "\033[36m"
 BRIGHT_CYAN = "\033[96m"
 BLUE = "\033[94m"
@@ -42,13 +45,14 @@ RED = "\033[91m"
 WHITE = "\033[97m"
 GRAY = "\033[90m"
 
+_ANSI_RE = re.compile(r"\033\[[0-9;]*m")
+
 FALCON_LOGO = r"""
-     /\      /\
-    /  \____/  \      Z S S F A L C O N
-   /  ( o  o )  \     Your Intelligence. Your Terminal.
-  /____\    /____\    Free  |  Private  |  Lightweight
-      /  /\  \
-     /__/  \__\
+  \  \    /\    /  /    Z S S F A L C O N
+   \  \  (oo)  /  /     Your Intelligence. Your Terminal.
+    \__\/ >  \/__/      Free  •  Private  •  Lightweight
+       /  /\  \
+      /__/  \__\
 """.strip("\n")
 
 MenuItem = Tuple[str, str, str]  # (command_key, usage_label, description)
@@ -73,6 +77,12 @@ def supports_color() -> bool:
     return is_interactive_tty()
 
 
+def _supports_unicode_box() -> bool:
+    """Return True when stdout encoding supports clean Unicode box drawing."""
+    encoding = (getattr(sys.stdout, "encoding", None) or "").lower()
+    return is_interactive_tty() and "utf" in encoding
+
+
 def style(text: str, *codes: str) -> str:
     """Wrap text with ANSI escape codes only when stdout supports color."""
     if not codes or not supports_color():
@@ -80,36 +90,86 @@ def style(text: str, *codes: str) -> str:
     return f"{''.join(codes)}{text}{RESET}"
 
 
-def terminal_width(default: int = 76) -> int:
+def _visible_len(text: str) -> int:
+    return len(_ANSI_RE.sub("", text))
+
+
+def terminal_width(default: int = 78) -> int:
     """Return a clamped terminal width suitable for clean boxes and rules."""
     cols = shutil.get_terminal_size((default, 24)).columns
-    return max(56, min(cols - 2, 92))
+    return max(60, min(cols - 2, 92))
 
 
-def render_banner(model: str, app_version: str) -> str:
-    """Build the startup banner with the Falcon logo and quick-start hints."""
+def _box_chars() -> Tuple[str, str, str, str, str, str]:
+    if _supports_unicode_box():
+        return ("╭", "─", "╮", "│", "╰", "╯")
+    return ("+", "-", "+", "|", "+", "+")
+
+
+def _box_line(content: str, inner_width: int, border_color: str = VIOLET) -> str:
+    _, _, _, side, _, _ = _box_chars()
+    pad = max(0, inner_width - _visible_len(content))
+    bar = style(side, border_color)
+    return f"{bar} {content}{' ' * pad} {bar}"
+
+
+def render_banner(
+    model: str,
+    app_version: str,
+    api_key_configured: bool = True,
+) -> str:
+    """Build the framed startup banner with the Falcon logo and quick-start hints."""
     width = terminal_width()
-    border = "+" + "-" * (width - 2) + "+"
-    logo_lines = FALCON_LOGO.splitlines()
-    styled_logo = "\n".join(
-        style(line, BOLD, BRIGHT_CYAN if idx < 3 else CYAN)
-        for idx, line in enumerate(logo_lines)
+    inner = width - 4
+    tl, horiz, tr, _side, bl, br = _box_chars()
+    top = style(f"{tl}{horiz * (width - 2)}{tr}", VIOLET)
+    bottom = style(f"{bl}{horiz * (width - 2)}{br}", VIOLET)
+    divider = style(f"├{'─' * (width - 2)}┤" if _supports_unicode_box() else f"+{'-' * (width - 2)}+", GRAY)
+
+    lines: List[str] = ["", top]
+    for idx, raw_line in enumerate(FALCON_LOGO.splitlines()):
+        # Split wings/emblem from right-side text for crisp two-tone styling
+        parts = raw_line.split("    ", 1)
+        if len(parts) == 2:
+            emblem, right = parts[0], parts[1]
+            emblem_styled = style(emblem, BOLD, VIOLET if idx % 2 == 0 else WHITE)
+            right_styled = style(
+                right,
+                BOLD if idx == 0 else DIM,
+                WHITE if idx == 0 else (BRIGHT_CYAN if idx == 1 else GRAY),
+            )
+            content = f"{emblem_styled}    {right_styled}"
+        else:
+            content = style(raw_line, BOLD, VIOLET if idx % 2 == 0 else WHITE)
+        lines.append(_box_line(content, inner))
+
+    lines.append(divider)
+
+    key_badge = (
+        style("Key: Ready", GREEN)
+        if api_key_configured
+        else style("Key: Not set (run 'setup')", YELLOW)
     )
-    meta = f"v{app_version}  |  Free Model: {model}  |  OpenRouter (:free only)"
-    hints = "Commands: 'menu' (arrow nav)  |  'help'  |  'setup'  |  'ask <question>'  |  'chat'"
-    return (
-        f"\n{style(border, GRAY)}\n"
-        f"{styled_logo}\n"
-        f"{style(meta, DIM, WHITE)}\n"
-        f"{style(hints, DIM, CYAN)}\n"
-        f"{style(border, GRAY)}\n"
+    status_line = (
+        f"{style(f'v{app_version}', BOLD, WHITE)}  •  "
+        f"{style('Model:', GRAY)} {style(model, BOLD, BRIGHT_CYAN)}  •  "
+        f"{key_badge}"
     )
+    hints_line = style(
+        "Ask anything directly, type 'menu' (arrows), 'chat', 'setup', or 'help'",
+        DIM,
+        CYAN,
+    )
+    lines.append(_box_line(status_line, inner))
+    lines.append(_box_line(hints_line, inner))
+    lines.append(bottom)
+    return "\n".join(lines) + "\n"
 
 
 def print_section(title: str, subtitle: str = "") -> None:
     """Print a styled section header."""
-    rule = "-" * min(terminal_width(), 64)
-    print(f"\n{style(title, BOLD, BRIGHT_CYAN)}")
+    rule = ("─" if _supports_unicode_box() else "-") * min(terminal_width(), 64)
+    print(f"\n{style(title, BOLD, VIOLET)}")
     if subtitle:
         print(style(subtitle, DIM, GRAY))
     print(style(rule, GRAY))
@@ -133,13 +193,56 @@ def print_error(text: str) -> None:
     print(f"{prefix} {style(text, RED)}".lstrip())
 
 
+def format_ai_response(text: str) -> str:
+    """Apply lightweight terminal formatting to AI Markdown when stdout is a TTY."""
+    if not is_interactive_tty():
+        return text
+
+    formatted: List[str] = []
+    in_code_block = False
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("```"):
+            in_code_block = not in_code_block
+            lang = stripped[3:].strip()
+            tag = f" {lang} " if (in_code_block and lang) else ""
+            formatted.append(style(f"──{tag}{'─' * max(4, 36 - len(tag))}", GRAY))
+            continue
+        if in_code_block:
+            formatted.append(style(f"  {line}", BRIGHT_CYAN))
+            continue
+        if stripped.startswith("### "):
+            formatted.append(style(stripped[4:], BOLD, VIOLET))
+            continue
+        if stripped.startswith("## "):
+            formatted.append(style(stripped[3:], BOLD, VIOLET))
+            continue
+        if stripped.startswith("# "):
+            formatted.append(style(stripped[2:], BOLD, PURPLE))
+            continue
+
+        line_out = re.sub(
+            r"\*\*(.+?)\*\*",
+            lambda m: style(m.group(1), BOLD, WHITE),
+            line,
+        )
+        line_out = re.sub(
+            r"`([^`]+)`",
+            lambda m: style(m.group(1), BRIGHT_CYAN),
+            line_out,
+        )
+        formatted.append(line_out)
+
+    return "\n".join(formatted)
+
+
 def print_grouped_help(commands: Iterable[Tuple[str, str]]) -> None:
     """Display available CLI commands organized into clean visual groups."""
     entry_map: Dict[str, str] = dict(commands)
     width = max((len(name) for name in entry_map), default=12)
     seen: set[str] = set()
 
-    print(f"\n{style('Available Commands:', BOLD, BRIGHT_CYAN)}")
+    print(f"\n{style('Available Commands:', BOLD, VIOLET)}")
     for group_title, group_keys in _COMMAND_GROUPS:
         group_entries = [
             (key, entry_map[key]) for key in group_keys if key in entry_map
@@ -149,17 +252,20 @@ def print_grouped_help(commands: Iterable[Tuple[str, str]]) -> None:
         print(f"\n  {style(group_title, BOLD, YELLOW)}")
         for name, description in group_entries:
             seen.add(name)
-            cmd_col = style(name.ljust(width), BOLD, GREEN)
+            cmd_col = style(name.ljust(width), BOLD, BRIGHT_CYAN)
             print(f"    {cmd_col} - {style(description, WHITE)}")
 
     remaining = [(name, desc) for name, desc in entry_map.items() if name not in seen]
     if remaining:
         print(f"\n  {style('Other', BOLD, YELLOW)}")
         for name, description in remaining:
-            cmd_col = style(name.ljust(width), BOLD, GREEN)
+            cmd_col = style(name.ljust(width), BOLD, BRIGHT_CYAN)
             print(f"    {cmd_col} - {style(description, WHITE)}")
 
-    tip = "Tip: Use ↑/↓ for command history, ←/→ to edit, Tab to autocomplete, or 'menu' to browse."
+    tip = (
+        "Tip: Ask questions directly, use ↑/↓ for history, ←/→ to edit, "
+        "Tab to complete, or 'menu' to browse."
+    )
     print(f"\n{style(tip, DIM, CYAN)}\n")
 
 
@@ -176,7 +282,7 @@ class Spinner:
     def _spin(self) -> None:
         frames = itertools.cycle(self._FRAMES)
         while not self._stop_event.is_set():
-            frame = style(next(frames), BOLD, BRIGHT_CYAN)
+            frame = style(next(frames), BOLD, VIOLET)
             msg = style(self.message, DIM, WHITE)
             sys.stdout.write(f"\r{frame} {msg}")
             sys.stdout.flush()
@@ -271,6 +377,8 @@ def parse_key_sequence(sequence: str) -> str:
         return "RIGHT"
     if sequence in ("h", "H"):
         return "LEFT"
+    if len(sequence) == 1 and "1" <= sequence <= "9":
+        return f"NUM:{sequence}"
     return ""
 
 
@@ -293,44 +401,57 @@ def _render_menu_frame(
 ) -> str:
     """Render the arrow-navigable command palette frame."""
     width = terminal_width()
-    border = style("+" + "-" * (width - 2) + "+", GRAY)
+    inner = width - 4
+    tl, horiz, tr, _side, bl, br = _box_chars()
+    top = style(f"{tl}{horiz * (width - 2)}{tr}", VIOLET)
+    bottom = style(f"{bl}{horiz * (width - 2)}{br}", VIOLET)
+    divider = style(f"├{'─' * (width - 2)}┤" if _supports_unicode_box() else f"+{'-' * (width - 2)}+", GRAY)
+
+    header_left = style("ZSSFALCON COMMAND NAVIGATOR", BOLD, VIOLET)
+    header_right = style(f"Page {cat_idx + 1}/{len(categories)}", DIM, WHITE)
+    header_gap = max(1, inner - _visible_len(header_left) - _visible_len(header_right))
+
     lines: List[str] = [
         "\033[2J\033[H",
-        border,
-        style("  ZSSFALCON COMMAND NAVIGATOR", BOLD, BRIGHT_CYAN),
-        border,
+        top,
+        _box_line(f"{header_left}{' ' * header_gap}{header_right}", inner),
+        divider,
     ]
 
     tabs: List[str] = []
     for idx, (cat_title, _items) in enumerate(categories):
         if idx == cat_idx:
-            tabs.append(style(f" [ {cat_title} ] ", BOLD, REVERSE, BRIGHT_CYAN))
+            tabs.append(style(f" {cat_title} ", BOLD, REVERSE, VIOLET))
         else:
-            tabs.append(style(f"   {cat_title}   ", DIM, WHITE))
-    lines.append("  " + " ".join(tabs))
-    lines.append(style("  " + "-" * (width - 4), GRAY))
+            tabs.append(style(f" {cat_title} ", DIM, WHITE))
+    lines.append(_box_line(" ".join(tabs), inner))
+    lines.append(divider)
 
     _title, items = categories[cat_idx]
     cmd_col_width = max((len(usage) for _key, usage, _desc in items), default=14)
+    max_desc_len = max(12, inner - cmd_col_width - 10)
     for idx, (_key, usage, desc) in enumerate(items):
+        num = f"{idx + 1}."
         padded = usage.ljust(cmd_col_width)
+        short_desc = (
+            desc if len(desc) <= max_desc_len else desc[: max_desc_len - 3].rstrip() + "..."
+        )
         if idx == item_idx:
             pointer = style("❯", BOLD, YELLOW)
-            label = style(f" {padded} ", BOLD, REVERSE, GREEN)
-            info = style(desc, BOLD, WHITE)
-            lines.append(f"  {pointer}{label}  {info}")
+            label = style(f" {padded} ", BOLD, REVERSE, VIOLET)
+            row = f"{pointer} {style(num, BOLD, WHITE)} {label}  {style(short_desc, BOLD, WHITE)}"
         else:
-            lines.append(f"    {style(padded, CYAN)}  {style(desc, DIM, WHITE)}")
+            row = f"  {style(num, DIM, GRAY)} {style(padded, BRIGHT_CYAN)}  {style(short_desc, DIM, WHITE)}"
+        lines.append(_box_line(row, inner))
 
-    lines.append(style("  " + "-" * (width - 4), GRAY))
+    lines.append(divider)
     lines.append(
-        style(
-            "  ←/→ Switch Section  |  ↑/↓ Select Command  |  Enter Run  |  q/Esc Back",
-            DIM,
-            CYAN,
+        _box_line(
+            style("←/→ Section  •  ↑/↓ Select  •  1-9 Quick Run  •  Enter Run  •  q Back", DIM, CYAN),
+            inner,
         )
     )
-    lines.append(border)
+    lines.append(bottom)
     return "\n".join(lines) + "\n"
 
 
@@ -379,6 +500,11 @@ def run_interactive_menu(
                 item_idx = (item_idx + 1) % len(current_items)
             elif action == "UP" and current_items:
                 item_idx = (item_idx - 1) % len(current_items)
+            elif action.startswith("NUM:") and current_items:
+                num_idx = int(action.split(":", 1)[1]) - 1
+                if 0 <= num_idx < len(current_items):
+                    selected_command = current_items[num_idx][0]
+                    break
             elif action == "ENTER" and current_items:
                 selected_command = current_items[item_idx][0]
                 break
@@ -390,5 +516,5 @@ def run_interactive_menu(
         sys.stdout.flush()
 
     if selected_command is not None:
-        print(style(f"Running '{selected_command}'...\n", DIM, CYAN))
+        print(style(f"Running '{selected_command}'...\n", DIM, VIOLET))
         on_select(selected_command)
