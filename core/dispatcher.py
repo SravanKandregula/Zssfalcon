@@ -1,0 +1,222 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Callable, Dict, List, Optional, Tuple
+
+from core.commands.ai_commands import (
+    ask_ai,
+    chat_session,
+    delete_history,
+    resume_chat,
+    show_ai_status,
+    show_history,
+)
+from core.commands.file_commands import ask_about_file
+from core.commands.memory_commands import forget_memory, list_memories, remember_note
+from core.commands.system_commands import (
+    clear_terminal,
+    show_about,
+    show_hello,
+    show_help,
+)
+from core.commands.user_commands import display_users, register_user
+from core.logger import get_logger
+
+logger = get_logger("dispatcher")
+
+NoArgHandler = Callable[[], None]
+ArgHandler = Callable[[str], None]
+
+
+@dataclass(frozen=True)
+class Command:
+    """Represents a registered CLI command."""
+
+    name: str
+    description: str
+    invoker: ArgHandler
+    exits: bool = False
+    takes_args: bool = False
+    usage: Optional[str] = None
+
+
+class CommandDispatcher:
+    """Registry and router for CLI commands."""
+
+    def __init__(self) -> None:
+        self._commands: Dict[str, Command] = {}
+
+    def _add_command(
+        self,
+        name: str,
+        invoker: ArgHandler,
+        description: str,
+        exits: bool,
+        takes_args: bool,
+        usage: Optional[str],
+    ) -> None:
+        key = name.strip().lower()
+        if not key:
+            raise ValueError("Command name cannot be empty.")
+        self._commands[key] = Command(
+            name=key,
+            description=description,
+            invoker=invoker,
+            exits=exits,
+            takes_args=takes_args,
+            usage=usage,
+        )
+
+    def register(
+        self,
+        name: str,
+        handler: NoArgHandler,
+        description: str = "",
+        exits: bool = False,
+        usage: Optional[str] = None,
+    ) -> None:
+        """Register a zero-argument command handler under a normalized name."""
+
+        def _invoke(_args: str) -> None:
+            handler()
+
+        self._add_command(
+            name=name,
+            invoker=_invoke,
+            description=description,
+            exits=exits,
+            takes_args=False,
+            usage=usage,
+        )
+
+    def register_with_args(
+        self,
+        name: str,
+        handler: ArgHandler,
+        description: str = "",
+        exits: bool = False,
+        usage: Optional[str] = None,
+    ) -> None:
+        """Register a command handler that receives the trailing argument string."""
+        self._add_command(
+            name=name,
+            invoker=handler,
+            description=description,
+            exits=exits,
+            takes_args=True,
+            usage=usage,
+        )
+
+    def list_commands(self) -> List[Tuple[str, str]]:
+        """Return registered commands as (display_name, description) tuples."""
+        return [
+            (cmd.usage or cmd.name, cmd.description)
+            for cmd in self._commands.values()
+        ]
+
+    def get_command(self, name: str) -> Optional[Command]:
+        """Look up a registered command by normalized name."""
+        return self._commands.get(name.strip().lower())
+
+    def dispatch(self, raw_command: str) -> bool:
+        """Execute a command string; return False if the CLI loop should exit."""
+        stripped = raw_command.strip()
+        if not stripped:
+            return True
+
+        exact_key = stripped.lower()
+        command = self._commands.get(exact_key)
+        args = ""
+
+        if command is None:
+            parts = stripped.split(maxsplit=1)
+            candidate = parts[0].lower()
+            candidate_cmd = self._commands.get(candidate)
+            if candidate_cmd is not None and candidate_cmd.takes_args:
+                command = candidate_cmd
+                args = parts[1].strip() if len(parts) > 1 else ""
+
+        if command is None:
+            print("Unknown command. Type 'help'.")
+            logger.warning("Unknown command entered: %s", exact_key.split(maxsplit=1)[0])
+            return True
+
+        logger.info("Executing command: %s", command.name)
+        try:
+            command.invoker(args)
+        except Exception as exc:
+            print(f"An unexpected error occurred while running '{command.name}'.")
+            logger.exception("Unhandled error in command '%s': %s", command.name, exc)
+            return True
+
+        return not command.exits
+
+
+def _exit_cli() -> None:
+    print("Shutting down Zssfalcon. Goodbye!")
+
+
+def build_default_dispatcher() -> CommandDispatcher:
+    """Create a CommandDispatcher populated with the standard Zssfalcon commands."""
+    dispatcher = CommandDispatcher()
+    dispatcher.register("about", show_about, "Show application information")
+    dispatcher.register("hello", show_hello, "Display a greeting")
+    dispatcher.register(
+        "help",
+        lambda: show_help(dispatcher.list_commands()),
+        "Show available commands",
+    )
+    dispatcher.register_with_args(
+        "ask",
+        ask_ai,
+        "Ask the free AI assistant a question",
+        usage="ask <prompt>",
+    )
+    dispatcher.register_with_args(
+        "ask-file",
+        ask_about_file,
+        "Ask the free AI about an explicit local text file",
+        usage="ask-file <path>",
+    )
+    dispatcher.register_with_args(
+        "chat",
+        chat_session,
+        "Start an interactive AI chat session",
+    )
+    dispatcher.register_with_args(
+        "history",
+        show_history,
+        "List saved conversations or view one by ID",
+        usage="history [id]",
+    )
+    dispatcher.register_with_args(
+        "resume",
+        resume_chat,
+        "Continue a saved conversation in AI chat",
+        usage="resume <id>",
+    )
+    dispatcher.register_with_args(
+        "delete-history",
+        delete_history,
+        "Delete one or all saved conversations",
+        usage="delete-history <id|all>",
+    )
+    dispatcher.register_with_args(
+        "remember",
+        remember_note,
+        "Save a persistent memory note locally",
+        usage="remember <note>",
+    )
+    dispatcher.register("memories", list_memories, "List saved persistent memories")
+    dispatcher.register_with_args(
+        "forget",
+        forget_memory,
+        "Delete one or all saved memories",
+        usage="forget <id|all>",
+    )
+    dispatcher.register("ai-status", show_ai_status, "Show AI model and free-policy status")
+    dispatcher.register("add-user", register_user, "Register a user")
+    dispatcher.register("list-users", display_users, "Display registered users")
+    dispatcher.register("clear", clear_terminal, "Clear terminal")
+    dispatcher.register("exit", _exit_cli, "Exit Zssfalcon", exits=True)
+    return dispatcher
