@@ -41,21 +41,52 @@ pip install git+https://github.com/SravanKandregula/Zssfalcon.git
 zssfalcon
 ```
 
-### Option C — Install globally with `pipx` (Recommended if installed)
+### Option C — Install globally with `pipx` (Recommended)
 
 ```bash
 pipx install git+https://github.com/SravanKandregula/Zssfalcon.git
 zssfalcon
 ```
 
-### Upgrade or Uninstall on Another Device
+### Option D — macOS Convenient PATH Setup (From Local Repo `.venv`)
+
+If `~/.local/bin` is on your `PATH`, link the local `.venv` script once so `zssfalcon` works from any terminal directory:
 
 ```bash
-# Upgrade to latest GitHub version
+mkdir -p ~/.local/bin
+ln -sf ~/zssfalcon/.venv/bin/zssfalcon ~/.local/bin/zssfalcon
+```
+
+If `~/.local/bin` is not in your `PATH`, add this line to `~/.zshrc` and run `source ~/.zshrc`:
+
+```bash
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+### Launching Directly from Any Terminal
+
+```bash
+zssfalcon                   # Interactive ZSSFALCON terminal UI
+zssfalcon chat              # Start continuous personal AI chat
+zssfalcon ask "question"    # Ask a single AI question and exit
+zssfalcon setup             # Configure free OpenRouter API key and model
+zssfalcon --help            # Show CLI usage and options
+zssfalcon --version         # Show version information
+```
+
+### Upgrade or Uninstall (Preserves User Data & Config)
+
+User `.env`, SQLite database (`zssfalcon.db`), memories, and conversation history live in `~/.zssfalcon/` (or `$ZSSFALCON_HOME`) outside `site-packages`, so upgrades never overwrite your data or configuration:
+
+```bash
+# Upgrade with pipx
+pipx upgrade zssfalcon
+
+# Or upgrade with pip
 pip install --upgrade --force-reinstall git+https://github.com/SravanKandregula/Zssfalcon.git
 
 # Uninstall
-pip uninstall zssfalcon
+pipx uninstall zssfalcon    # or: pip uninstall zssfalcon
 ```
 
 When installed as a package outside the source repo, Zssfalcon automatically stores your private config, database, and logs in `~/.zssfalcon/` (`.env`, `database/zssfalcon.db`, `logs/zssfalcon.log`), or in `$ZSSFALCON_HOME` if set.
@@ -222,6 +253,7 @@ zssfalcon/
     ├── __init__.py
     ├── test_ai.py
     ├── test_architecture.py
+    ├── test_cli_entrypoint.py
     ├── test_commands.py
     ├── test_database.py
     ├── test_dispatcher.py
