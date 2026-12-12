@@ -96,6 +96,27 @@ class TestSettings(unittest.TestCase):
                     os.environ.pop("MEMORY_ENABLED", None)
                     importlib.reload(settings)
 
+    def test_save_ai_settings_preserves_existing_keys_and_updates_runtime(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            env_path = Path(tmp_dir) / ".env"
+            env_path.write_text("APP_NAME=CustomFalcon\n", encoding="utf-8")
+            with patch.dict(os.environ, {}, clear=False):
+                try:
+                    written = settings.save_ai_settings(
+                        "sk-or-unit-test",
+                        "openrouter/free",
+                        env_path=env_path,
+                    )
+                    self.assertEqual(written, env_path)
+                    content = env_path.read_text(encoding="utf-8")
+                    self.assertIn("APP_NAME=CustomFalcon", content)
+                    self.assertIn("OPENROUTER_API_KEY=sk-or-unit-test", content)
+                    self.assertEqual(os.stat(env_path).st_mode & 0o777, 0o600)
+                finally:
+                    os.environ.pop("OPENROUTER_API_KEY", None)
+                    os.environ.pop("OPENROUTER_MODEL", None)
+                    importlib.reload(settings)
+
 
 if __name__ == "__main__":
     unittest.main()

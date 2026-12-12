@@ -198,8 +198,8 @@ class OpenRouterClient:
         if not self.api_key:
             logger.warning("AI request skipped: OPENROUTER_API_KEY is not set")
             raise MissingAPIKeyError(
-                "OPENROUTER_API_KEY is not configured. Add it to your .env file "
-                "or environment variables to use AI commands."
+                "OPENROUTER_API_KEY is not configured. Run 'setup' inside ZSSFALCON "
+                "or add OPENROUTER_API_KEY to your .env file."
             )
 
         total_chars = sum(len(msg["content"]) for msg in messages)

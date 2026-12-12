@@ -3,6 +3,7 @@ from core.commands.ai_commands import (
     chat_session,
     delete_history,
     resume_chat,
+    setup_assistant,
     show_ai_status,
     show_history,
 )
@@ -28,6 +29,7 @@ __all__ = [
     "register_user",
     "remember_note",
     "resume_chat",
+    "setup_assistant",
     "show_about",
     "show_ai_status",
     "show_hello",

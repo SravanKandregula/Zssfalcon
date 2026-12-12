@@ -8,6 +8,7 @@ from core.commands.ai_commands import (
     chat_session,
     delete_history,
     resume_chat,
+    setup_assistant,
     show_ai_status,
     show_history,
 )
@@ -165,6 +166,11 @@ def build_default_dispatcher() -> CommandDispatcher:
         "help",
         lambda: show_help(dispatcher.list_commands()),
         "Show available commands",
+    )
+    dispatcher.register(
+        "setup",
+        setup_assistant,
+        "Configure your free OpenRouter API key and model",
     )
     dispatcher.register_with_args(
         "ask",

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from typing import Optional
 from dotenv import load_dotenv
 
 PACKAGE_ROOT = Path(__file__).resolve().parent.parent
@@ -69,3 +70,49 @@ except ValueError:
 
 _raw_memory_enabled = os.getenv("MEMORY_ENABLED", "true").strip().lower()
 MEMORY_ENABLED = _raw_memory_enabled not in {"0", "false", "no", "off"}
+
+
+def save_ai_settings(
+    api_key: str,
+    model: str = DEFAULT_OPENROUTER_MODEL,
+    env_path: Optional[Path] = None,
+) -> Path:
+    """Persist OpenRouter settings to .env with 0600 permissions and update runtime state."""
+    global OPENROUTER_API_KEY, OPENROUTER_MODEL, ENV_LOADED
+
+    target = Path(env_path) if env_path is not None else ENV_FILE
+    target.parent.mkdir(parents=True, exist_ok=True)
+
+    existing_lines = (
+        target.read_text(encoding="utf-8").splitlines() if target.exists() else []
+    )
+    filtered = [
+        line
+        for line in existing_lines
+        if not line.strip().startswith("OPENROUTER_API_KEY=")
+        and not line.strip().startswith("OPENROUTER_MODEL=")
+    ]
+    if not filtered:
+        filtered = [
+            f"APP_NAME={APP_NAME}",
+            f"APP_VERSION={APP_VERSION}",
+            f"APP_AUTHOR={APP_AUTHOR}",
+        ]
+
+    cleaned_key = api_key.strip()
+    cleaned_model = model.strip() or DEFAULT_OPENROUTER_MODEL
+    filtered.append(f"OPENROUTER_API_KEY={cleaned_key}")
+    filtered.append(f"OPENROUTER_MODEL={cleaned_model}")
+
+    target.write_text("\n".join(filtered) + "\n", encoding="utf-8")
+    try:
+        os.chmod(target, 0o600)
+    except OSError:
+        pass
+
+    os.environ["OPENROUTER_API_KEY"] = cleaned_key
+    os.environ["OPENROUTER_MODEL"] = cleaned_model
+    OPENROUTER_API_KEY = cleaned_key
+    OPENROUTER_MODEL = cleaned_model
+    ENV_LOADED = True
+    return target

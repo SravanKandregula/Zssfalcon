@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import importlib
 import io
 import json
+import os
 import socket
 import tempfile
 import unittest
@@ -22,7 +24,7 @@ from core.ai.openrouter import (
     TaskLimitExceededError,
     is_free_model,
 )
-from core.commands.ai_commands import ask_ai, chat_session, show_ai_status
+from core.commands.ai_commands import ask_ai, chat_session, setup_assistant, show_ai_status
 from core.logger import setup_logging
 from database import db
 from database.db import initialize_database
@@ -253,6 +255,39 @@ class TestOpenRouterClientAndAICommands(unittest.TestCase):
         output = buf.getvalue()
         self.assertIn("Partial answer", output)
         self.assertIn("Limit exceeded notice:", output)
+
+    def test_setup_assistant_saves_free_config_and_blocks_paid_model(self) -> None:
+        temp_env = Path(self.temp_dir.name) / ".env"
+        secret = "sk-or-setup-secret-999"
+
+        buf = io.StringIO()
+        with patch.dict(os.environ, {}, clear=False):
+            try:
+                with patch.object(settings, "ENV_FILE", temp_env):
+                    with patch.object(settings, "OPENROUTER_API_KEY", ""):
+                        with patch.object(settings, "OPENROUTER_MODEL", "openrouter/free"):
+                            with patch("core.commands.ai_commands.getpass.getpass", return_value=secret):
+                                with patch("builtins.input", return_value="openai/gpt-4o"):
+                                    with redirect_stdout(buf):
+                                        setup_assistant()
+                            self.assertFalse(temp_env.exists())
+                            self.assertIn("Setup blocked:", buf.getvalue())
+
+                            with patch("core.commands.ai_commands.getpass.getpass", return_value=secret):
+                                with patch("builtins.input", return_value="meta-llama/llama-3.3-70b-instruct:free"):
+                                    with redirect_stdout(buf):
+                                        setup_assistant()
+
+                            self.assertTrue(temp_env.exists())
+                            saved_text = temp_env.read_text(encoding="utf-8")
+                            self.assertIn(f"OPENROUTER_API_KEY={secret}", saved_text)
+                            self.assertIn("OPENROUTER_MODEL=meta-llama/llama-3.3-70b-instruct:free", saved_text)
+                            self.assertNotIn(secret, buf.getvalue())
+                            self.assertNotIn(secret, self.log_path.read_text(encoding="utf-8"))
+            finally:
+                os.environ.pop("OPENROUTER_API_KEY", None)
+                os.environ.pop("OPENROUTER_MODEL", None)
+                importlib.reload(settings)
 
 
 if __name__ == "__main__":

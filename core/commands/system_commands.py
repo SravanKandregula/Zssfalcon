@@ -13,6 +13,7 @@ DEFAULT_HELP_ENTRIES: Tuple[Tuple[str, str], ...] = (
     ("about", "Show application information"),
     ("hello", "Display a greeting"),
     ("help", "Show available commands"),
+    ("setup", "Configure your free OpenRouter API key and model"),
     ("ask <prompt>", "Ask the free AI assistant a question"),
     ("ask-file <path>", "Ask the free AI about an explicit local text file"),
     ("chat", "Start an interactive AI chat session"),

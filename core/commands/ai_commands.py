@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import getpass
 from typing import List, Optional
 
 from config import settings
@@ -339,6 +340,55 @@ def delete_history(raw_target: str = "") -> None:
         print(f"Error: Could not delete conversation #{conv_id} ({exc}).")
 
 
+def setup_assistant() -> None:
+    """Interactively configure the free OpenRouter API key and model in .env."""
+    print(
+        "\nZSSFALCON Setup\n"
+        f"Config file : {settings.ENV_FILE}\n"
+        f"Database    : {settings.DB_PATH}\n"
+        "Get a free API key at https://openrouter.ai/ (no paid models will ever be used).\n"
+    )
+    try:
+        entered_key = getpass.getpass(
+            "Enter OpenRouter API key (hidden; press Enter to keep existing): "
+        ).strip()
+        entered_model = input(
+            f"Enter free model [{settings.OPENROUTER_MODEL}]: "
+        ).strip()
+    except (EOFError, KeyboardInterrupt):
+        print("\nSetup cancelled.")
+        logger.info("Interactive setup cancelled by input interrupt")
+        return
+
+    final_key = entered_key or settings.OPENROUTER_API_KEY
+    final_model = entered_model or settings.OPENROUTER_MODEL
+
+    if not is_free_model(final_model):
+        print(
+            f"Setup blocked: '{final_model}' is not a free model. "
+            "Use 'openrouter/free' or a model ending with ':free'."
+        )
+        return
+
+    if not final_key:
+        print("Setup incomplete: No API key provided.")
+        return
+
+    try:
+        saved_path = settings.save_ai_settings(final_key, final_model)
+    except OSError as exc:
+        print(f"Error: Could not write configuration file ({exc}).")
+        logger.error("Failed to save configuration in setup: %s", exc)
+        return
+
+    logger.info("Updated assistant configuration at %s", saved_path.name)
+    print(
+        f"\nConfiguration saved to {saved_path} (permissions 0600).\n"
+        f"Active free model: {settings.OPENROUTER_MODEL}\n"
+        "You can now run 'ask <question>' or 'chat'.\n"
+    )
+
+
 def show_ai_status() -> None:
     """Display active AI model, free-policy status, and key configuration state."""
     model = settings.OPENROUTER_MODEL
@@ -347,7 +397,7 @@ def show_ai_status() -> None:
         if is_free_model(model)
         else "Blocked (non-free model; switch to openrouter/free or ':free')"
     )
-    key_status = "Configured" if settings.OPENROUTER_API_KEY else "Not set"
+    key_status = "Configured" if settings.OPENROUTER_API_KEY else "Not set (run 'setup')"
     if settings.MEMORY_ENABLED:
         try:
             mem_count = len(get_memories())
@@ -363,6 +413,7 @@ def show_ai_status() -> None:
         f"Free Policy : {policy_status}\n"
         f"API Key     : {key_status}\n"
         f"Memory      : {memory_status}\n"
+        f"Config File : {settings.ENV_FILE}\n"
         f"Max Input   : {settings.OPENROUTER_MAX_INPUT_CHARS} chars\n"
         f"Timeout     : {settings.OPENROUTER_TIMEOUT}s\n"
     )

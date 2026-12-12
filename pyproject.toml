@@ -8,9 +8,16 @@ version = "1.0.0"
 description = "Your Intelligence. Your Terminal. A free, private, lightweight personal AI assistant CLI."
 readme = "README.md"
 requires-python = ">=3.9"
+authors = [
+    { name = "Kandregula Sravan Bhargav Ram", email = "sravankandregula06@gmail.com" },
+]
 dependencies = [
     "python-dotenv>=1.0,<2.0",
 ]
+
+[project.urls]
+Homepage = "https://github.com/SravanKandregula/Zssfalcon"
+Repository = "https://github.com/SravanKandregula/Zssfalcon"
 
 [project.scripts]
 zssfalcon = "main:main"
