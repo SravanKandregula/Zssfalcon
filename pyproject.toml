@@ -34,3 +34,6 @@ packages = [
     "core.tools",
     "database",
 ]
+
+[tool.vercel]
+entrypoint = "api.index:app"

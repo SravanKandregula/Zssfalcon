@@ -164,6 +164,29 @@ Never commit `.env` to version control.
 
 ---
 
+## Web Experience & Vercel Deployment (`https://zssfalcon.dpdns.org`)
+
+Zssfalcon supports **both** the local terminal CLI (`zssfalcon`) and a serverless Web interface deployed on Vercel Hobby:
+
+- **Separated entry points:** `main.py` stays 100% dedicated to the terminal CLI (`zssfalcon = "main:main"`). Web traffic is handled by a pure-WSGI serverless backend in [api/index.py](api/index.py) (`[tool.vercel] entrypoint = "api.index:app"` in `pyproject.toml`) alongside static assets in `public/`.
+- **Serverless runtime routes:**
+  - `GET /` → serves the responsive web assistant UI (`public/index.html`)
+  - `GET /api/health` → health & runtime readiness check
+  - `GET /api/status` → free-policy status, active model, and boolean `apiKeyConfigured` (never leaks secrets)
+  - `POST /api/chat` → stateless chat completion reusing `OpenRouterClient` and `ConversationService` token budgeting
+- **Vercel Environment Variables (Production / Preview):**
+  - `OPENROUTER_API_KEY` *(Required)* — your OpenRouter key configured in Vercel Project Settings → Environment Variables
+  - `OPENROUTER_MODEL=openrouter/free` *(Recommended)* — strictly enforces `:free` models or `openrouter/free`
+  - `AI_PROVIDER=openrouter` *(Required for cloud; local Ollama cannot be reached from Vercel)*
+- **Run the Web UI & API locally:**
+  ```bash
+  .venv/bin/python -m api.index
+  # Open http://127.0.0.1:8000
+  ```
+- **Limitation note (Stateless Serverless Persistence):** Vercel Serverless Functions have a read-only filesystem outside ephemeral `/tmp`. Browser chat history stays in-memory per browser session on the web; persistent local SQLite conversations, user-controlled memory, local files, and offline Ollama remain features of the `zssfalcon` CLI (unless an external database such as Turso/LibSQL or Vercel Postgres is added later).
+
+---
+
 ## Available Commands
 
 | Command | Description |
@@ -195,10 +218,18 @@ Never commit `.env` to version control.
 
 ```text
 zssfalcon/
-├── main.py                       # Application entry point and interactive CLI loop
+├── main.py                       # CLI entry point and interactive terminal UI
+├── api/
+│   ├── __init__.py               # Vercel serverless web package
+│   └── index.py                  # WSGI web/API entrypoint (app) for /api/* and UI
+├── public/
+│   ├── index.html                # Clean, responsive web UI for https://zssfalcon.dpdns.org
+│   └── zssfalcon-logo.png        # Web-optimized ZSSFALCON icon & logo
 ├── assets/
-│   └── zssfalcon-logo.png        # Official ZSSFALCON geometric falcon emblem
-├── pyproject.toml                # PEP 621 package metadata & zssfalcon script entry point
+│   └── zssfalcon-logo.png        # High-res ZSSFALCON geometric falcon emblem
+├── vercel.json                   # Vercel routing configuration (/api/:path* rewrite)
+├── .vercelignore                 # Excludes secrets, .venv, local SQLite DB, tests, & builds
+├── pyproject.toml                # PEP 621 CLI metadata & [tool.vercel] web entrypoint
 ├── setup.cfg                     # Setuptools metadata (compatibility with older pip)
 ├── setup.py                      # Minimal setuptools shim
 ├── requirements.txt              # Pinned runtime dependencies
@@ -265,7 +296,8 @@ zssfalcon/
     ├── test_personalize.py
     ├── test_services.py
     ├── test_settings.py
-    └── test_ui.py
+    ├── test_ui.py
+    └── test_web_api.py
 ```
 
 ## Strict Free-Usage, Privacy & Limit Policy

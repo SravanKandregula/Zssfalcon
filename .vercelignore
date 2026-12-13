@@ -1,0 +1,17 @@
+.env
+.env.*
+!.env.example
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+tests/
+logs/
+database/*.db*
+.zssfalcon_history
+build/
+dist/
+*.egg-info/
+*.docx
+.DS_Store

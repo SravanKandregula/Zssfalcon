@@ -16,7 +16,6 @@ def setup_logging(
 ) -> logging.Logger:
     """Configure and return the application root logger for Zssfalcon."""
     target_file = Path(log_file) if log_file is not None else LOG_FILE
-    target_file.parent.mkdir(parents=True, exist_ok=True)
 
     resolved_level_name = (level or LOG_LEVEL).upper()
     resolved_level = getattr(logging, resolved_level_name, logging.INFO)
@@ -39,10 +38,17 @@ def setup_logging(
             handler.close()
             logger.removeHandler(handler)
 
-        file_handler = logging.FileHandler(target_file, encoding="utf-8")
-        file_handler.setLevel(resolved_level)
-        file_handler.setFormatter(logging.Formatter(_LOG_FORMAT, datefmt=_DATE_FORMAT))
-        logger.addHandler(file_handler)
+        try:
+            target_file.parent.mkdir(parents=True, exist_ok=True)
+            chosen_handler: logging.Handler = logging.FileHandler(target_file, encoding="utf-8")
+        except OSError:
+            # Read-only or restricted environments (e.g., serverless bundles) fall
+            # back cleanly to stderr stream logging without failing on import.
+            chosen_handler = logging.StreamHandler()
+
+        chosen_handler.setLevel(resolved_level)
+        chosen_handler.setFormatter(logging.Formatter(_LOG_FORMAT, datefmt=_DATE_FORMAT))
+        logger.addHandler(chosen_handler)
 
     return logger
 

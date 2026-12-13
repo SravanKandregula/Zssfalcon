@@ -257,17 +257,25 @@ zssfalcon/
 ├── .env
 ├── .env.example
 ├── .gitignore
+├── .vercelignore
 ├── .venv/
 ├── README.md
 ├── Zssfalcon_Complete_Project_Handover_Report.docx
 ├── Zssfalcon_Complete_Project_Handover_Report.md
+├── api/
+│   ├── __init__.py
+│   └── index.py
 ├── assets/
+│   └── zssfalcon-logo.png
+├── public/
+│   ├── index.html
 │   └── zssfalcon-logo.png
 ├── main.py
 ├── pyproject.toml
 ├── requirements.txt
 ├── setup.cfg
 ├── setup.py
+├── vercel.json
 │
 ├── config/
 │   ├── __init__.py
@@ -334,7 +342,8 @@ zssfalcon/
     ├── test_personalize.py
     ├── test_services.py
     ├── test_settings.py
-    └── test_ui.py
+    ├── test_ui.py
+    └── test_web_api.py
 ```
 
 ### Current file responsibilities
@@ -342,7 +351,8 @@ zssfalcon/
 | File | Responsibility | Status |
 |---|---|---|
 | `main.py` | CLI entry point, startup DB migrations, signal/exception handling | Verified working |
-| `pyproject.toml`, `setup.cfg`, `setup.py` | Package metadata & `zssfalcon` console script entry point | Verified working |
+| `api/index.py` & `public/` | Separated pure-WSGI Vercel API (`app`) and clean responsive web UI | Verified (WSGI + unit-tested) |
+| `pyproject.toml`, `setup.cfg`, `setup.py`, `vercel.json` | CLI packaging (`zssfalcon` script) & `[tool.vercel]` web entrypoint/rewrites | Verified working |
 | `core/dispatcher.py` & `core/routing/` | Single-source command registry, `IntentRouter`, error isolation | Verified working |
 | `core/logger.py` | File logging (`logs/zssfalcon.log`) with level configuration | Verified working |
 | `core/ui.py` | Falcon logo, ANSI colors, spinner, `StreamWriter`, readline, & `menu` | Verified (CLI + unit-tested) |
@@ -391,7 +401,8 @@ zssfalcon/
 | SQLite initialization & user CRUD (`users`, `conversations`, `messages`, `memories`) | Verified |
 | File logging (`core/logger.py` -> `logs/zssfalcon.log`) | Verified |
 | End-to-end integration tests across restarts (`tests/test_integration.py`) | Verified passing |
-| Automated test suite (`tests/`, 73 tests) | Verified passing |
+| Automated test suite (`tests/`, 77 tests) | Verified passing |
+| Vercel separated web architecture (`api/index.py`, `public/index.html`, `vercel.json`) | Verified locally (awaiting live Vercel redeploy) |
 | Security & configuration review | Verified |
 
 ---
@@ -404,9 +415,10 @@ All planned phases (Phases 1–11, Milestones 12.1–12.4, Phase 13 integration/
 
 **Current verified state:**
 - `.venv` has `zssfalcon` installed in editable mode (`.venv/bin/zssfalcon`) alongside `python-dotenv==1.2.1`; OpenRouter requests use Python stdlib (`urllib.request`, `json`) with zero extra dependencies.
-- All 73 tests in `tests/` (unit + CLI entrypoint + architecture + migration + restart integration tests) pass via `.venv/bin/python -m unittest discover -s tests -v` using temporary directories and mocked HTTP responses without modifying `database/zssfalcon.db`.
+- All 77 tests in `tests/` (unit + CLI entrypoint + web API + architecture + migration + restart integration tests) pass via `.venv/bin/python -m unittest discover -s tests -v` using temporary directories and mocked HTTP responses without modifying `database/zssfalcon.db`.
+- Separated Vercel serverless architecture configured cleanly: `main.py` remains pure CLI, `api/index.py` exports a pure-WSGI `app` callable (`[tool.vercel] entrypoint = "api.index:app"`, rewritten via `vercel.json`), `public/index.html` provides a clean responsive web UI, `config/settings.py` / `core/logger.py` safely route serverless state/logs to `/tmp/zssfalcon` or stderr stream fallback on read-only filesystems, and `.vercelignore` excludes secrets and local DB files.
 - Native CLI entry point (`zssfalcon`, `zssfalcon chat`, `zssfalcon ask "..."`, `zssfalcon setup`, `zssfalcon --help`, `zssfalcon --version`) verified both in clean venv wheel install and linked on macOS `~/.local/bin/zssfalcon`.
-- Type-safety audit across all 50 Python files passed with 0 untyped functions and 0 `# type: ignore` suppressions.
+- Type-safety audit across all 54 Python files passed with 0 untyped functions and 0 `# type: ignore` suppressions.
 - Modular architecture refactoring complete: `AIProvider` + `OpenRouterClient` (SSE streaming, system-prompt limit check, bounded transient retries) + optional `OllamaProvider`, `AIOrchestrator`, `IntentRouter`, `MemoryService` (relevance scoring + scope isolation), `ConversationService` (token budgeting), `FileService` (symlink + sensitive dir checks + multi-chunk synthesis), `ToolRegistry` (`now`, `calc`, `ls`, `read-file`), and `PRAGMA user_version = 2` non-destructive DB migrations.
 - Continuous Personal AI Chat & Personalization: `personalize [reset]` (`database/preferences.py`), `chat continue`, `--chat` / `DEFAULT_CHAT_MODE`, personalized prompt injection (registered user name + style + focus + memories), and full in-chat slash commands (`/remember`, `/memories`, `/forget`, `/file`, `/history`, `/resume`, `/personalize`, `/status`, `/clear`, `/help`).
 - Enhanced terminal UI (`core/ui.py` + `assets/zssfalcon-logo.png`): framed geometric Falcon + `>` chevron banner in violet/white palette, Markdown-to-TTY formatting, direct natural-language routing at `zssfalcon > `, typo suggestions, live AI `Spinner`, `readline` arrows/Tab, and interactive `menu` (`←`/`→`/`↑`/`↓`/`1-9` + `Enter`).
@@ -709,7 +721,7 @@ Create `README.md` documenting:
 | 6 | Logging system | Verified complete |
 | 7 | Error handling | Verified complete |
 | 8 | Advanced command architecture | Verified complete |
-| 9 | Automated testing | Verified complete (73 tests passing) |
+| 9 | Automated testing | Verified complete (77 tests passing) |
 | 10 | Documentation | Verified complete (`README.md`) |
 | 11 | Security and configuration review | Verified complete |
 | 12.1 | Free OpenRouter AI client + `ask`, `chat`, `ai-status` | Verified complete (mocked tests + live CLI check) |
