@@ -14,41 +14,81 @@ Zssfalcon separates CLI routing, AI client integration, configuration, logging, 
 
 ---
 
-## Install on Another Device
+## Install on Any Device (1 Command Default)
 
-**Prerequisites:** Python `3.9+` and `git`.
+**Prerequisites:** Python `3.9+` (no `git` required — installs automatically with global `zssfalcon` `PATH` setup).
 
-### Option A — Install into a virtual environment (macOS / Linux)
+### Windows — Command Prompt (`cmd.exe`)
+
+```bat
+curl -fsSL https://raw.githubusercontent.com/SravanKandregula/Zssfalcon/main/install.bat -o "%TEMP%\zssfalcon-install.bat" && "%TEMP%\zssfalcon-install.bat"
+```
+
+After setup finishes, **close and reopen Command Prompt**, then run:
+
+```bat
+zssfalcon setup
+zssfalcon
+```
+
+### Windows — PowerShell
+
+```powershell
+irm https://raw.githubusercontent.com/SravanKandregula/Zssfalcon/main/install.ps1 | iex
+```
+
+### macOS / Linux (`zsh` / `bash`)
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/SravanKandregula/Zssfalcon/main/install.sh | bash
+```
+
+Then run `zssfalcon setup` and `zssfalcon` from any terminal window.
+
+---
+
+## Manual Virtual Environment Install (Optional)
+
+### Option A — macOS / Linux (`pip`, no `git` required)
 
 ```bash
 python3 -m venv ~/.zssfalcon-venv
 source ~/.zssfalcon-venv/bin/activate
-pip install git+https://github.com/SravanKandregula/Zssfalcon.git
+pip install https://github.com/SravanKandregula/Zssfalcon/archive/refs/heads/main.zip
 ```
 
-Launch from anywhere while the environment is active (or run `~/.zssfalcon-venv/bin/zssfalcon` directly without activating):
+Launch from anywhere while the environment is active (or link `~/.local/bin/zssfalcon` to `~/.zssfalcon-venv/bin/zssfalcon`):
 
 ```bash
 zssfalcon
 ```
 
-### Option B — Install on Windows (PowerShell)
+### Option B — Windows Command Prompt (`cmd.exe`, no `git` required)
 
-```powershell
-python -m venv $HOME\.zssfalcon-venv
-$HOME\.zssfalcon-venv\Scripts\Activate.ps1
-pip install git+https://github.com/SravanKandregula/Zssfalcon.git
+```bat
+python -m venv "%USERPROFILE%\.zssfalcon-venv"
+"%USERPROFILE%\.zssfalcon-venv\Scripts\activate.bat"
+pip install https://github.com/SravanKandregula/Zssfalcon/archive/refs/heads/main.zip
 zssfalcon
 ```
 
-### Option C — Install globally with `pipx` (Recommended)
+### Option C — Windows PowerShell (no `git` required)
+
+```powershell
+python -m venv "$HOME\.zssfalcon-venv"
+& "$HOME\.zssfalcon-venv\Scripts\Activate.ps1"
+pip install https://github.com/SravanKandregula/Zssfalcon/archive/refs/heads/main.zip
+zssfalcon
+```
+
+### Option D — Global Install with `pipx` (requires `git`)
 
 ```bash
 pipx install git+https://github.com/SravanKandregula/Zssfalcon.git
 zssfalcon
 ```
 
-### Option D — macOS Convenient PATH Setup (From Local Repo `.venv`)
+### Option E — macOS Convenient PATH Setup (From Local Repo `.venv`)
 
 If `~/.local/bin` is on your `PATH`, link the local `.venv` script once so `zssfalcon` works from any terminal directory:
 
@@ -219,6 +259,9 @@ Zssfalcon supports **both** the local terminal CLI (`zssfalcon`) and a serverles
 ```text
 zssfalcon/
 ├── main.py                       # CLI entry point and interactive terminal UI
+├── install.sh                    # One-command macOS/Linux installer & PATH setup
+├── install.bat                   # One-command Windows Command Prompt installer & PATH setup
+├── install.ps1                   # One-command Windows PowerShell installer & PATH setup
 ├── api/
 │   ├── __init__.py               # Vercel serverless web package
 │   └── index.py                  # WSGI web/API entrypoint (app) for /api/* and UI
@@ -290,6 +333,7 @@ zssfalcon/
     ├── test_dispatcher.py
     ├── test_file_commands.py
     ├── test_history.py
+    ├── test_installers.py
     ├── test_integration.py
     ├── test_memory.py
     ├── test_migrations.py

@@ -532,10 +532,15 @@
 
     <section class="cli-card" aria-labelledby="cli-heading">
       <h2 id="cli-heading">Prefer the Terminal CLI?</h2>
-      <p>Install Zssfalcon anywhere to get local SQLite conversation history, persistent user-controlled memory, local file Q&amp;A, and optional Ollama offline support.</p>
-      <pre class="cli-code"><code>pipx install git+https://github.com/SravanKandregula/Zssfalcon.git
-zssfalcon setup
-zssfalcon</code></pre>
+      <p>Install Zssfalcon globally in one command (Python 3.9+, no <code>git</code> needed) to unlock local SQLite history, persistent memory, local file Q&amp;A, and offline Ollama.</p>
+      <pre class="cli-code"><code># macOS / Linux
+curl -fsSL https://raw.githubusercontent.com/SravanKandregula/Zssfalcon/main/install.sh | bash
+
+# Windows Command Prompt (cmd.exe)
+curl -fsSL https://raw.githubusercontent.com/SravanKandregula/Zssfalcon/main/install.bat -o "%TEMP%\zssfalcon-install.bat" && "%TEMP%\zssfalcon-install.bat"
+
+# Windows PowerShell
+irm https://raw.githubusercontent.com/SravanKandregula/Zssfalcon/main/install.ps1 | iex</code></pre>
     </section>
   </main>
 

@@ -270,6 +270,9 @@ zssfalcon/
 ├── public/
 │   ├── index.html
 │   └── zssfalcon-logo.png
+├── install.bat
+├── install.ps1
+├── install.sh
 ├── main.py
 ├── pyproject.toml
 ├── requirements.txt
@@ -336,6 +339,7 @@ zssfalcon/
     ├── test_dispatcher.py
     ├── test_file_commands.py
     ├── test_history.py
+    ├── test_installers.py
     ├── test_integration.py
     ├── test_memory.py
     ├── test_migrations.py
@@ -401,7 +405,7 @@ zssfalcon/
 | SQLite initialization & user CRUD (`users`, `conversations`, `messages`, `memories`) | Verified |
 | File logging (`core/logger.py` -> `logs/zssfalcon.log`) | Verified |
 | End-to-end integration tests across restarts (`tests/test_integration.py`) | Verified passing |
-| Automated test suite (`tests/`, 77 tests) | Verified passing |
+| Automated test suite (`tests/`, 79 tests) | Verified passing |
 | Vercel separated web architecture (`api/index.py`, `public/index.html`, `vercel.json`) | Verified locally (awaiting live Vercel redeploy) |
 | Security & configuration review | Verified |
 
@@ -415,10 +419,10 @@ All planned phases (Phases 1–11, Milestones 12.1–12.4, Phase 13 integration/
 
 **Current verified state:**
 - `.venv` has `zssfalcon` installed in editable mode (`.venv/bin/zssfalcon`) alongside `python-dotenv==1.2.1`; OpenRouter requests use Python stdlib (`urllib.request`, `json`) with zero extra dependencies.
-- All 77 tests in `tests/` (unit + CLI entrypoint + web API + architecture + migration + restart integration tests) pass via `.venv/bin/python -m unittest discover -s tests -v` using temporary directories and mocked HTTP responses without modifying `database/zssfalcon.db`.
+- All 79 tests in `tests/` (unit + CLI entrypoint + cross-platform installer + web API + architecture + migration + restart integration tests) pass via `.venv/bin/python -m unittest discover -s tests -v` using temporary directories and mocked HTTP responses without modifying `database/zssfalcon.db`.
 - Separated Vercel serverless architecture configured cleanly: `main.py` remains pure CLI, `api/index.py` exports a pure-WSGI `app` callable (`[tool.vercel] entrypoint = "api.index:app"`, rewritten via `vercel.json`), `public/index.html` provides a clean responsive web UI, `config/settings.py` / `core/logger.py` safely route serverless state/logs to `/tmp/zssfalcon` or stderr stream fallback on read-only filesystems, and `.vercelignore` excludes secrets and local DB files.
 - Native CLI entry point (`zssfalcon`, `zssfalcon chat`, `zssfalcon ask "..."`, `zssfalcon setup`, `zssfalcon --help`, `zssfalcon --version`) verified both in clean venv wheel install and linked on macOS `~/.local/bin/zssfalcon`.
-- Type-safety audit across all 54 Python files passed with 0 untyped functions and 0 `# type: ignore` suppressions.
+- Type-safety audit across all 55 Python files passed with 0 untyped functions and 0 `# type: ignore` suppressions.
 - Modular architecture refactoring complete: `AIProvider` + `OpenRouterClient` (SSE streaming, system-prompt limit check, bounded transient retries) + optional `OllamaProvider`, `AIOrchestrator`, `IntentRouter`, `MemoryService` (relevance scoring + scope isolation), `ConversationService` (token budgeting), `FileService` (symlink + sensitive dir checks + multi-chunk synthesis), `ToolRegistry` (`now`, `calc`, `ls`, `read-file`), and `PRAGMA user_version = 2` non-destructive DB migrations.
 - Continuous Personal AI Chat & Personalization: `personalize [reset]` (`database/preferences.py`), `chat continue`, `--chat` / `DEFAULT_CHAT_MODE`, personalized prompt injection (registered user name + style + focus + memories), and full in-chat slash commands (`/remember`, `/memories`, `/forget`, `/file`, `/history`, `/resume`, `/personalize`, `/status`, `/clear`, `/help`).
 - Enhanced terminal UI (`core/ui.py` + `assets/zssfalcon-logo.png`): framed geometric Falcon + `>` chevron banner in violet/white palette, Markdown-to-TTY formatting, direct natural-language routing at `zssfalcon > `, typo suggestions, live AI `Spinner`, `readline` arrows/Tab, and interactive `menu` (`←`/`→`/`↑`/`↓`/`1-9` + `Enter`).
@@ -721,7 +725,7 @@ Create `README.md` documenting:
 | 6 | Logging system | Verified complete |
 | 7 | Error handling | Verified complete |
 | 8 | Advanced command architecture | Verified complete |
-| 9 | Automated testing | Verified complete (77 tests passing) |
+| 9 | Automated testing | Verified complete (79 tests passing) |
 | 10 | Documentation | Verified complete (`README.md`) |
 | 11 | Security and configuration review | Verified complete |
 | 12.1 | Free OpenRouter AI client + `ask`, `chat`, `ai-status` | Verified complete (mocked tests + live CLI check) |
@@ -777,6 +781,9 @@ This is the proposed mature architecture, not the immediate filesystem target.
 ```text
 ZSSFALCON/
 │
+├── install.bat
+├── install.ps1
+├── install.sh
 ├── main.py
 │
 ├── config/

@@ -14,4 +14,7 @@ build/
 dist/
 *.egg-info/
 *.docx
+install.sh
+install.bat
+install.ps1
 .DS_Store
