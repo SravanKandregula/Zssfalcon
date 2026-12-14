@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import os
 import tempfile
 import unittest
 from contextlib import redirect_stdout
@@ -31,6 +32,15 @@ class TestTerminalUI(unittest.TestCase):
         self.assertIn("Your Intelligence. Your Terminal.", banner)
         self.assertIn("openrouter/free", banner)
         self.assertIn("'menu'", banner)
+        self.assertIn("'chat'", banner)
+        self.assertIn("'setup'", banner)
+        self.assertIn("'help'", banner)
+
+        with patch("shutil.get_terminal_size", return_value=os.terminal_size((120, 30))):
+            wide_banner = render_banner("openrouter/free", "1.0.0")
+            box_lines = [line for line in wide_banner.splitlines() if line.strip()]
+            # Verify horizontal centering margin on wide terminal (> 10 spaces each side)
+            self.assertTrue(all(line.startswith(" " * 15) for line in box_lines))
 
     def test_grouped_help_displays_sections(self) -> None:
         dispatcher = build_default_dispatcher()

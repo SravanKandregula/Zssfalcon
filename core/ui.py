@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import importlib
 import itertools
 import os
 from pathlib import Path
@@ -21,6 +22,7 @@ except ImportError:
 
 _termios: Optional[Any] = None
 _tty: Optional[Any] = None
+_msvcrt: Optional[Any] = None
 try:
     import termios as _imported_termios
     import tty as _imported_tty
@@ -29,6 +31,11 @@ try:
     _tty = _imported_tty
 except ImportError:
     pass
+
+try:
+    _msvcrt = importlib.import_module("msvcrt")
+except ImportError:
+    _msvcrt = None
 
 RESET = "\033[0m"
 BOLD = "\033[1m"
@@ -95,10 +102,25 @@ def _visible_len(text: str) -> int:
     return len(_ANSI_RE.sub("", text))
 
 
-def terminal_width(default: int = 78) -> int:
-    """Return a clamped terminal width suitable for clean boxes and rules."""
+def terminal_width(default: int = 80) -> int:
+    """Return a clamped terminal box width suitable for centered boxes and rules."""
     cols = shutil.get_terminal_size((default, 24)).columns
-    return max(60, min(cols - 2, 92))
+    return max(60, min(cols - 2, 80))
+
+
+def _center_offset(box_width: int) -> str:
+    """Return horizontal left padding to center a box inside the active terminal."""
+    cols = shutil.get_terminal_size((box_width, 24)).columns
+    return " " * max(0, (cols - box_width) // 2)
+
+
+def _center_text(text: str, inner_width: int) -> str:
+    """Center styled or plain text horizontally inside an inner box width."""
+    vis = _visible_len(text)
+    if vis >= inner_width:
+        return text
+    left = (inner_width - vis) // 2
+    return f"{' ' * left}{text}"
 
 
 def _box_chars() -> Tuple[str, str, str, str, str, str]:
@@ -107,11 +129,16 @@ def _box_chars() -> Tuple[str, str, str, str, str, str]:
     return ("+", "-", "+", "|", "+", "+")
 
 
-def _box_line(content: str, inner_width: int, border_color: str = VIOLET) -> str:
+def _box_line(
+    content: str,
+    inner_width: int,
+    border_color: str = VIOLET,
+    margin: str = "",
+) -> str:
     _, _, _, side, _, _ = _box_chars()
     pad = max(0, inner_width - _visible_len(content))
     bar = style(side, border_color)
-    return f"{bar} {content}{' ' * pad} {bar}"
+    return f"{margin}{bar} {content}{' ' * pad} {bar}"
 
 
 def render_banner(
@@ -119,16 +146,29 @@ def render_banner(
     app_version: str,
     api_key_configured: bool = True,
 ) -> str:
-    """Build the framed startup banner with the Falcon logo and quick-start hints."""
+    """Build the centered startup banner with the Falcon logo and clear quick options."""
     width = terminal_width()
     inner = width - 4
+    margin = _center_offset(width)
     tl, horiz, tr, _side, bl, br = _box_chars()
-    top = style(f"{tl}{horiz * (width - 2)}{tr}", VIOLET)
-    bottom = style(f"{bl}{horiz * (width - 2)}{br}", VIOLET)
-    divider = style(f"├{'─' * (width - 2)}┤" if _supports_unicode_box() else f"+{'-' * (width - 2)}+", GRAY)
+    top = f"{margin}{style(f'{tl}{horiz * (width - 2)}{tr}', VIOLET)}"
+    bottom = f"{margin}{style(f'{bl}{horiz * (width - 2)}{br}', VIOLET)}"
+    divider = (
+        f"{margin}"
+        + style(
+            f"├{'─' * (width - 2)}┤" if _supports_unicode_box() else f"+{'-' * (width - 2)}+",
+            GRAY,
+        )
+    )
 
-    lines: List[str] = ["", top, _box_line("", inner)]
-    for idx, raw_line in enumerate(FALCON_LOGO.splitlines()):
+    lines: List[str] = ["", top, _box_line("", inner, margin=margin)]
+
+    # Center the full emblem+tagline block as a cohesive unit inside the box.
+    raw_logo_lines = FALCON_LOGO.splitlines()
+    logo_block_width = max(_visible_len(line) for line in raw_logo_lines)
+    logo_left_pad = " " * max(0, (inner - logo_block_width) // 2)
+
+    for idx, raw_line in enumerate(raw_logo_lines):
         # Split wings/emblem from right-side text for crisp two-tone styling
         parts = raw_line.split("    ", 1)
         if len(parts) == 2:
@@ -139,11 +179,12 @@ def render_banner(
                 BOLD if idx == 0 else DIM,
                 WHITE if idx == 0 else (BRIGHT_CYAN if idx == 1 else GRAY),
             )
-            content = f"{emblem_styled}    {right_styled}"
+            content = f"{logo_left_pad}{emblem_styled}    {right_styled}"
         else:
-            content = style(raw_line, BOLD, VIOLET if idx % 2 == 0 else WHITE)
-        lines.append(_box_line(content, inner))
+            content = f"{logo_left_pad}{style(raw_line, BOLD, VIOLET if idx % 2 == 0 else WHITE)}"
+        lines.append(_box_line(content, inner, margin=margin))
 
+    lines.append(_box_line("", inner, margin=margin))
     lines.append(divider)
 
     key_badge = (
@@ -156,14 +197,33 @@ def render_banner(
         f"{style('Model:', GRAY)} {style(model, BOLD, BRIGHT_CYAN)}  •  "
         f"{key_badge}"
     )
-    hints_line = style(
-        "Ask anything directly, type 'menu' (arrows), 'chat', 'setup', or 'help'",
-        DIM,
-        CYAN,
-    )
-    lines.append(_box_line(status_line, inner))
-    lines.append(_box_line(hints_line, inner))
-    lines.append(_box_line("", inner))
+    lines.append(_box_line(_center_text(status_line, inner), inner, margin=margin))
+    lines.append(divider)
+    lines.append(_box_line("", inner, margin=margin))
+
+    intro_line = style("Quick Start — Type an option below or ask any question directly:", WHITE, BOLD)
+    lines.append(_box_line(_center_text(intro_line, inner), inner, margin=margin))
+    lines.append(_box_line("", inner, margin=margin))
+
+    opt_chat = f"{style(repr('chat'), BOLD, BRIGHT_CYAN)}   {style('Open interactive AI chat', WHITE)}"
+    opt_menu = f"{style(repr('menu'), BOLD, BRIGHT_CYAN)}   {style('Browse commands (arrows)', WHITE)}"
+    opt_setup = f"{style(repr('setup'), BOLD, YELLOW)}  {style('Set free API key & model', WHITE)}"
+    opt_help = f"{style(repr('help'), BOLD, GREEN)}   {style('Show all commands', WHITE)}"
+
+    if inner >= 72:
+        left_col_width = max(_visible_len(opt_chat), _visible_len(opt_setup)) + 4
+        right_col_width = max(_visible_len(opt_menu), _visible_len(opt_help))
+        cell_menu = opt_menu + (" " * max(0, right_col_width - _visible_len(opt_menu)))
+        cell_help = opt_help + (" " * max(0, right_col_width - _visible_len(opt_help)))
+        row_1 = f"{opt_chat}{' ' * max(2, left_col_width - _visible_len(opt_chat))}{cell_menu}"
+        row_2 = f"{opt_setup}{' ' * max(2, left_col_width - _visible_len(opt_setup))}{cell_help}"
+        lines.append(_box_line(_center_text(row_1, inner), inner, margin=margin))
+        lines.append(_box_line(_center_text(row_2, inner), inner, margin=margin))
+    else:
+        for single in (opt_chat, opt_menu, opt_setup, opt_help):
+            lines.append(_box_line(f"  {single}", inner, margin=margin))
+
+    lines.append(_box_line("", inner, margin=margin))
     lines.append(bottom)
     return "\n".join(lines) + "\n"
 
@@ -409,7 +469,15 @@ def parse_key_sequence(sequence: str) -> str:
 
 
 def _read_raw_key() -> str:
-    """Read a single keypress (including multi-byte arrow escape sequences)."""
+    """Read a single keypress across POSIX terminals and Windows Command Prompt."""
+    if _termios is None and _msvcrt is not None:
+        raw = _msvcrt.getwch()
+        if raw in ("\x00", "\xe0"):
+            ext = _msvcrt.getwch()
+            win_map = {"H": "UP", "P": "DOWN", "M": "RIGHT", "K": "LEFT"}
+            return win_map.get(ext, "")
+        return parse_key_sequence(raw)
+
     ch = sys.stdin.read(1)
     if ch == "\x1b":
         second = sys.stdin.read(1)
@@ -425,13 +493,20 @@ def _render_menu_frame(
     cat_idx: int,
     item_idx: int,
 ) -> str:
-    """Render the arrow-navigable command palette frame."""
+    """Render the centered arrow-navigable command palette frame."""
     width = terminal_width()
     inner = width - 4
+    margin = _center_offset(width)
     tl, horiz, tr, _side, bl, br = _box_chars()
-    top = style(f"{tl}{horiz * (width - 2)}{tr}", VIOLET)
-    bottom = style(f"{bl}{horiz * (width - 2)}{br}", VIOLET)
-    divider = style(f"├{'─' * (width - 2)}┤" if _supports_unicode_box() else f"+{'-' * (width - 2)}+", GRAY)
+    top = f"{margin}{style(f'{tl}{horiz * (width - 2)}{tr}', VIOLET)}"
+    bottom = f"{margin}{style(f'{bl}{horiz * (width - 2)}{br}', VIOLET)}"
+    divider = (
+        f"{margin}"
+        + style(
+            f"├{'─' * (width - 2)}┤" if _supports_unicode_box() else f"+{'-' * (width - 2)}+",
+            GRAY,
+        )
+    )
 
     header_left = style("ZSSFALCON COMMAND NAVIGATOR", BOLD, VIOLET)
     header_right = style(f"Page {cat_idx + 1}/{len(categories)}", DIM, WHITE)
@@ -440,7 +515,7 @@ def _render_menu_frame(
     lines: List[str] = [
         "\033[2J\033[H",
         top,
-        _box_line(f"{header_left}{' ' * header_gap}{header_right}", inner),
+        _box_line(f"{header_left}{' ' * header_gap}{header_right}", inner, margin=margin),
         divider,
     ]
 
@@ -450,9 +525,9 @@ def _render_menu_frame(
             tabs.append(style(f" {cat_title} ", BOLD, REVERSE, VIOLET))
         else:
             tabs.append(style(f" {cat_title} ", DIM, WHITE))
-    lines.append(_box_line(" ".join(tabs), inner))
+    lines.append(_box_line(" ".join(tabs), inner, margin=margin))
     lines.append(divider)
-    lines.append(_box_line("", inner))
+    lines.append(_box_line("", inner, margin=margin))
 
     _title, items = categories[cat_idx]
     cmd_col_width = max((len(usage) for _key, usage, _desc in items), default=14)
@@ -469,14 +544,18 @@ def _render_menu_frame(
             row = f"{pointer} {style(num, BOLD, WHITE)} {label}  {style(short_desc, BOLD, WHITE)}"
         else:
             row = f"  {style(num, DIM, GRAY)} {style(padded, BRIGHT_CYAN)}  {style(short_desc, DIM, WHITE)}"
-        lines.append(_box_line(row, inner))
+        lines.append(_box_line(row, inner, margin=margin))
 
-    lines.append(_box_line("", inner))
+    lines.append(_box_line("", inner, margin=margin))
     lines.append(divider)
     lines.append(
         _box_line(
-            style("←/→ Section  •  ↑/↓ Select  •  1-9 Quick Run  •  Enter Run  •  q Back", DIM, CYAN),
+            _center_text(
+                style("←/→ Section  •  ↑/↓ Select  •  1-9 Quick Run  •  Enter Run  •  q Back", DIM, CYAN),
+                inner,
+            ),
             inner,
+            margin=margin,
         )
     )
     lines.append(bottom)
@@ -487,11 +566,12 @@ def run_interactive_menu(
     categories: Sequence[MenuCategory],
     on_select: Callable[[str], bool],
 ) -> None:
-    """Open an interactive arrow-key command menu if running in a POSIX TTY."""
+    """Open an interactive arrow-key command menu if running in an interactive TTY."""
+    can_posix = _termios is not None and _tty is not None
+    can_windows = _msvcrt is not None and _termios is None
     if (
         not categories
-        or _termios is None
-        or _tty is None
+        or (not can_posix and not can_windows)
         or not sys.stdin.isatty()
         or not sys.stdout.isatty()
     ):
@@ -505,12 +585,13 @@ def run_interactive_menu(
 
     cat_idx = 0
     item_idx = 0
-    fd = sys.stdin.fileno()
-    old_settings = _termios.tcgetattr(fd)
+    fd = sys.stdin.fileno() if can_posix else None
+    old_settings = _termios.tcgetattr(fd) if (can_posix and _termios is not None and fd is not None) else None
     selected_command: Optional[str] = None
 
     try:
-        _tty.setcbreak(fd)
+        if can_posix and _tty is not None and fd is not None:
+            _tty.setcbreak(fd)
         while True:
             sys.stdout.write(_render_menu_frame(categories, cat_idx, item_idx))
             sys.stdout.flush()
@@ -539,7 +620,8 @@ def run_interactive_menu(
             elif action == "QUIT":
                 break
     finally:
-        _termios.tcsetattr(fd, _termios.TCSADRAIN, old_settings)
+        if can_posix and _termios is not None and fd is not None and old_settings is not None:
+            _termios.tcsetattr(fd, _termios.TCSADRAIN, old_settings)
         sys.stdout.write("\033[2J\033[H")
         sys.stdout.flush()
 
